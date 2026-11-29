@@ -7,8 +7,8 @@
     "Assets/Icons/**;dev"
   ],
   "dependencies": [
-    "Udrian@TypeOCore-2.5.0",
-    "Udrian@TypeD-2.6.0;dev",
+    "Udrian@TypeOCore-3.0.1",
+    "Udrian@TypeD-3.0.1;dev",
     "Udrian@TypeODesktop-2.0.0;dev",
     "Udrian@TypeOTK-3.2.0",
     "Avalonia-12.1.4;nuget;dev",
