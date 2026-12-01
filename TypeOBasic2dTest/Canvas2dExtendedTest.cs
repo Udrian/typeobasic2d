@@ -235,6 +235,33 @@ namespace TypeOBasic2dTest
         }
 
         [Fact]
+        public void DrawImage_ClipsToEntityBoundsOnDefaultFramebuffer()
+        {
+            Utility.DrawTest((context) =>
+            {
+                var canvas = context.Game.Scenes.Canvas;
+                var clip = new Entity2d
+                {
+                    Position = new Vec2(10, 10),
+                    Size = new Vec2(20, 20),
+                    SizeMode = SizeMode.Clip
+                };
+                var image = context.Game.ContentLoader.CreateTexture<TKTexture>(
+                    new Vec2i(1, 1), new byte[] { 255, 255, 255, 255 });
+                GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+                canvas.Clear(Color.DarkCyan);
+                canvas.DrawImage(image, Vec2.Zero, scale: new Vec2(40, 40), color: Color.SkyBlue, anchor: clip);
+                canvas.Present();
+
+                var screenshot = canvas.Screenshot();
+                Assert.Equal(Color.SkyBlue, screenshot.PixelAt(20, 20));
+                Assert.Equal(Color.DarkCyan, screenshot.PixelAt(5, 5));
+                Assert.Equal(Color.DarkCyan, screenshot.PixelAt(35, 35));
+                context.Exit();
+            }).Start();
+        }
+
+        [Fact]
         public void DrawRectangle_ClipsToEntityBounds()
         {
             var typeO = Utility.DrawTest((context) =>
