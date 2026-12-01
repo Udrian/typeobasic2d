@@ -16,6 +16,8 @@ namespace TypeOBasic2dTest
                 var camera = ((TestGameMock)context.Game).Camera;
                 camera.SetCanvas(canvas);
 
+                Assert.Equal(Vec2.Zero, camera.Position);
+                Assert.Equal(Vec3.Zero, canvas.WorldTranslation);
                 camera.Position = new Vec2(12, 34);
 
                 Assert.Equal(new Vec2(12, 34), camera.Position);
