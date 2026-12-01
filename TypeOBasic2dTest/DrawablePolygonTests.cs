@@ -217,14 +217,14 @@ public class DrawablePolygonTests
     }
 
     [Fact]
-    public void Component_IsADrawableWithDrawableChildren()
+    public void Component_IsADrawableWithoutChildren()
     {
         var component = Basic2dComponent.DrawablePolygonComponent();
 
         Assert.Equal("TypeOEngine.Typedeaf.Core.Entities.Drawables.Drawable", component.RootBaseComponent.FullName);
         var filter = new FilterHelper();
         component.Template.ChildrenFilter(filter);
-        Assert.Contains("TypeOEngine.Typedeaf.Core.Entities.Drawables.Drawable;", filter.Filters);
+        Assert.True(filter.Filter("TypeOEngine.Typedeaf.Core.Entities.Drawables.Drawable"));
     }
 
     [Fact]

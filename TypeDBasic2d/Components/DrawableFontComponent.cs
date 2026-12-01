@@ -1,4 +1,5 @@
 ﻿using TypeD.Models.Data;
+using TypeDBasic2d.Code.Drawable;
 using TypeDCore.Components;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities.Drawables;
 
@@ -16,7 +17,7 @@ namespace TypeDBasic2d.Components
             {
                 ClassName = typeof(DrawableFont).Name,
                 Namespace = typeof(DrawableFont).Namespace,
-                Template = new DrawableFontComponentTemplate(),
+                Template = new DrawableComponentTemplate<DrawableFontCode>(),
                 BaseInheritedComponent = CoreComponent.DrawableComponent(),
                 Icon = "drawablefont.png"
             };

@@ -1,5 +1,7 @@
 using TypeD.Helpers;
+using TypeD;
 using TypeD.Models.Data;
+using TypeD.Models.Interfaces;
 using TypeDBasic2d.Components;
 using TypeDCore.Code.Entity;
 using TypeDCore.Components;
@@ -38,17 +40,70 @@ public class ComponentBaseTypeTests
         Assert.Equal(EntityName, boss.RootBaseComponent.FullName);
     }
 
-    [Theory]
-    [InlineData("Entity2d", true, true)]
-    [InlineData("Drawable2d", false, true)]
-    public void ChildFilter_AcceptsExpectedRootTypes(string name, bool acceptsEntity, bool acceptsDrawable)
+    [Fact]
+    public void Entity2d_ChildFilterAcceptsEntitiesAndDrawables()
     {
-        var create = Definitions().First(d => (string)d[0] == name)[1] as Func<Component>;
         var filter = new FilterHelper();
-        create!().Template.ChildrenFilter(filter);
+        Basic2dComponent.Entity2dComponent().Template.ChildrenFilter(filter);
 
-        Assert.Equal(acceptsEntity, filter.Filters.Contains($"{EntityName};"));
-        Assert.Equal(acceptsDrawable, filter.Filters.Contains($"{DrawableName};"));
+        Assert.Contains($"{EntityName};", filter.Filters);
+        Assert.Contains($"{DrawableName};", filter.Filters);
+    }
+
+    public static IEnumerable<object[]> DrawableDefinitions()
+    {
+        yield return new object[] { (Func<Component>)Basic2dComponent.Drawable2dComponent };
+        yield return new object[] { (Func<Component>)Basic2dComponent.DrawableTextureComponent };
+        yield return new object[] { (Func<Component>)Basic2dComponent.DrawableFontComponent };
+        yield return new object[] { (Func<Component>)Basic2dComponent.DrawableRectangleComponent };
+        yield return new object[] { (Func<Component>)Basic2dComponent.DrawableCircleComponent };
+        yield return new object[] { (Func<Component>)Basic2dComponent.DrawableTriangleComponent };
+        yield return new object[] { (Func<Component>)Basic2dComponent.DrawablePolygonComponent };
+    }
+
+    [Theory]
+    [MemberData(nameof(DrawableDefinitions))]
+    public void LegacyDrawableTemplateNames_UpgradeToGenericTemplates(Func<Component> create)
+    {
+        var component = create();
+        var oldName = $"TypeDBasic2d.Components.{component.ClassName}ComponentTemplate";
+        var initializerType = typeof(Basic2dComponent).Assembly.GetType("TypeDBasic2d.TypeDBasic2dInitializer", true)!;
+        var initializer = (TypeDModuleInitializer)Activator.CreateInstance(initializerType)!;
+        var formatsType = typeof(Component).Assembly.GetType("TypeD.Models.FormatVersionModel", true)!;
+        var formats = (IFormatVersionModel)Activator.CreateInstance(formatsType)!;
+        using var registration = formats.Register("TypeOBasic2d", Assert.Single(initializer.FormatVersions));
+        var document = System.Text.Json.Nodes.JsonNode.Parse($"{{\"TemplateClass\":\"{oldName}\"}}")!.AsObject();
+
+        var upgraded = formats.Upgrade(document, FormatDocumentKind.Component);
+
+        Assert.Equal(component.Template.GetType().FullName, upgraded["TemplateClass"]!.GetValue<string>());
+        Assert.Equal(1, upgraded["FormatVersions"]!["TypeOBasic2d"]!.GetValue<int>());
+        Assert.Equal(oldName, document["TemplateClass"]!.GetValue<string>());
+        var providerType = typeof(Component).Assembly.GetType("TypeD.Models.Providers.ComponentProvider", true)!;
+        var provider = Activator.CreateInstance(providerType)!;
+        var createTemplate = providerType.GetMethod("CreateTemplate",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var resolved = createTemplate.Invoke(provider, new object[] { upgraded["TemplateClass"]!.GetValue<string>() });
+        Assert.Equal(component.Template.GetType(), resolved!.GetType());
+    }
+
+    [Theory]
+    [MemberData(nameof(DrawableDefinitions))]
+    public void DrawableDefinitions_RejectAllChildren(Func<Component> create)
+    {
+        var drawable = create();
+        var filter = new FilterHelper();
+        drawable.Template.ChildrenFilter(filter);
+        var modelType = typeof(Component).Assembly.GetType("TypeD.Models.ComponentModel", throwOnError: true)!;
+        var model = (IComponentModel)Activator.CreateInstance(modelType)!;
+
+        Assert.False(drawable.Template.CanHaveChildren);
+        Assert.False(drawable.Template.CanAddChild(Basic2dComponent.Entity2dComponent()));
+        Assert.False(drawable.Template.CanAddChild(Basic2dComponent.Drawable2dComponent()));
+        Assert.True(filter.Filter(EntityName));
+        Assert.True(filter.Filter(DrawableName));
+        Assert.Throws<InvalidOperationException>(() => model.AddExisting(null, drawable, Basic2dComponent.Drawable2dComponent()));
+        Assert.Empty(drawable.Children);
     }
 
     [Fact]

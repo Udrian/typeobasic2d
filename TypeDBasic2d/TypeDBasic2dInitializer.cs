@@ -1,5 +1,6 @@
 ﻿using TypeD;
 using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
 using TypeD.Models.Data;
 using TypeD.Models.Data.Hooks;
 using TypeD.Models.Interfaces;
@@ -21,6 +22,30 @@ namespace TypeDBasic2d
 {
     internal class TypeDBasic2dInitializer : TypeDModuleInitializer
     {
+        public override IEnumerable<FormatVersionDefinition> FormatVersions =>
+        [
+            new FormatVersionDefinition(FormatDocumentKind.Component, 1,
+                new Dictionary<int, Action<JsonObject>> { [0] = UpgradeDrawableTemplates })
+        ];
+
+        private static void UpgradeDrawableTemplates(JsonObject component)
+        {
+            var template = component["TemplateClass"]?.GetValue<string>();
+            var replacement = template switch
+            {
+                "TypeDBasic2d.Components.Drawable2dComponentTemplate" => Basic2dComponent.Drawable2dComponent(),
+                "TypeDBasic2d.Components.DrawableTextureComponentTemplate" => Basic2dComponent.DrawableTextureComponent(),
+                "TypeDBasic2d.Components.DrawableFontComponentTemplate" => Basic2dComponent.DrawableFontComponent(),
+                "TypeDBasic2d.Components.DrawableRectangleComponentTemplate" => Basic2dComponent.DrawableRectangleComponent(),
+                "TypeDBasic2d.Components.DrawableCircleComponentTemplate" => Basic2dComponent.DrawableCircleComponent(),
+                "TypeDBasic2d.Components.DrawableTriangleComponentTemplate" => Basic2dComponent.DrawableTriangleComponent(),
+                "TypeDBasic2d.Components.DrawablePolygonComponentTemplate" => Basic2dComponent.DrawablePolygonComponent(),
+                _ => null
+            };
+            if (replacement != null)
+                component["TemplateClass"] = replacement.Template.GetType().FullName;
+        }
+
         // Providers
         IComponentProvider ComponentProvider { get; set; }
 

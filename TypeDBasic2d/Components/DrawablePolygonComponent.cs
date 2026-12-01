@@ -1,4 +1,5 @@
 using TypeD.Models.Data;
+using TypeDBasic2d.Code.Drawable;
 using TypeDCore.Components;
 using TypeOBasic2d.Typedeaf.Basic2d.Entities.Drawables.Primitives;
 
@@ -16,7 +17,7 @@ namespace TypeDBasic2d.Components
             {
                 ClassName = typeof(DrawablePolygon).Name,
                 Namespace = typeof(DrawablePolygon).Namespace,
-                Template = new DrawablePolygonComponentTemplate(),
+                Template = new DrawableComponentTemplate<DrawablePolygonCode>(),
                 BaseInheritedComponent = CoreComponent.DrawableComponent(),
                 Icon = "drawable2d.png"
             };

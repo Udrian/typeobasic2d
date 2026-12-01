@@ -1,4 +1,5 @@
 using TypeD.Models.Data;
+using TypeDBasic2d.Code.Drawable;
 using TypeDCore.Components;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities.Drawables;
 
@@ -19,7 +20,7 @@ namespace TypeDBasic2d.Components
             {
                 ClassName = typeof(DrawableTexture).Name,
                 Namespace = typeof(DrawableTexture).Namespace,
-                Template = new DrawableTextureComponentTemplate(),
+                Template = new DrawableComponentTemplate<DrawableTextureCode>(),
                 BaseInheritedComponent = CoreComponent.DrawableComponent(),
                 Icon = "drawabletexture.png"
             };

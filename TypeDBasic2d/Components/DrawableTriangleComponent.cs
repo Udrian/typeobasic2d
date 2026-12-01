@@ -1,4 +1,5 @@
 ﻿using TypeD.Models.Data;
+using TypeDBasic2d.Code.Drawable;
 using TypeDCore.Components;
 using TypeOBasic2d.Typedeaf.Basic2d.Entities.Drawables.Primitives;
 
@@ -19,7 +20,7 @@ namespace TypeDBasic2d.Components
             {
                 ClassName = typeof(DrawableTriangle).Name,
                 Namespace = typeof(DrawableTriangle).Namespace,
-                Template = new DrawableTriangleComponentTemplate(),
+                Template = new DrawableComponentTemplate<DrawableTriangleCode>(),
                 BaseInheritedComponent = CoreComponent.DrawableComponent(),
                 Icon = "drawable2d.png"
             };
