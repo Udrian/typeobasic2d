@@ -111,7 +111,7 @@ namespace TypeDBasic2d
             HookModel.AddHook<ComponentContextMenuHook>(ComponentContextMenuOpened);
 
             // Content
-            IconModel.AddDefaultIconsPath(Path.Combine(project.Location, "Assets", "Icons"));
+            IconModel.AddDefaultIconsPath(Path.Combine(project.ProjectModuleEditorContentPath, "Assets", "Icons"));
         }
 
         public override void Uninitializer()
