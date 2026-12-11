@@ -1,3 +1,4 @@
+using TypeOEngine.Typedeaf.Core.Attributes;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using TypeD.Models.Data;
 using TypeDBasic2d.Models.Data;
@@ -33,6 +34,7 @@ namespace TypeDBasic2d.Typedeaf.Core.Entities.Drawables
         private Vec2? _previewPosition;
 
         /// <summary>Gets or sets the mouse input service used to read pointer state.</summary>
+        [TypeOInject]
         public MouseInputService MouseInputService { get; set; }
 
         /// <summary>Gets or sets the project displayed in the viewer.</summary>
