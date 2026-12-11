@@ -1,6 +1,7 @@
 ﻿using TypeD.Components;
 using TypeD.Helpers;
 using TypeDBasic2d.Code.Entity;
+using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 
@@ -24,6 +25,7 @@ namespace TypeDBasic2d.Components
         {
             filter.Filters += $"{typeof(Entity).FullName};";
             filter.Filters += $"{typeof(Drawable).FullName};";
+            filter.Filters += $"{typeof(Logic).FullName};";
         }
     }
 }
