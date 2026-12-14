@@ -41,13 +41,16 @@ public class ComponentBaseTypeTests
     }
 
     [Fact]
-    public void Entity2d_ChildFilterAcceptsEntitiesAndDrawables()
+    public void Entity2d_ChildFilterAcceptsEntitiesDrawablesAndData()
     {
-        var filter = new FilterHelper();
+        var filter = new FilterHelper { ExactMatch = true };
         Basic2dComponent.Entity2dComponent().Template.ChildrenFilter(filter);
 
-        Assert.Contains($"{EntityName};", filter.Filters);
-        Assert.Contains($"{DrawableName};", filter.Filters);
+        Assert.False(filter.Filter(EntityName));
+        Assert.False(filter.Filter(DrawableName));
+        var derivedData = Derive("CustomData", CoreComponent.EntityDataComponent());
+        Assert.False(filter.Filter(derivedData.RootBaseComponent.FullName));
+        Assert.True(filter.Filter(CoreComponent.SceneComponent().RootBaseComponent.FullName));
     }
 
     public static IEnumerable<object[]> DrawableDefinitions()

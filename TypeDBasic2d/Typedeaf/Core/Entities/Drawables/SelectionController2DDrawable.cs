@@ -1,4 +1,5 @@
-﻿using OpenTK.Windowing.GraphicsLibraryFramework;
+using TypeOEngine.Typedeaf.Core.Attributes;
+using OpenTK.Windowing.GraphicsLibraryFramework;
 using TypeD.Models.Data;
 using TypeD.Models.Data.Hooks;
 using TypeD.Models.Interfaces;
@@ -68,6 +69,7 @@ namespace TypeDBasic2d.Typedeaf.Core.Entities.Drawables
         /// <summary>
         /// Gets or sets the mouse input service used to read pointer state.
         /// </summary>
+        [TypeOInject]
         public MouseInputService MouseInputService { get; set; }
 
         /// <summary>

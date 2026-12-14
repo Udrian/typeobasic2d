@@ -24,6 +24,7 @@ namespace TypeDBasic2d.Components
         public override void ChildrenFilter(FilterHelper filter)
         {
             filter.Filters += $"{typeof(Entity).FullName};";
+            filter.Filters += $"{typeof(EntityData).FullName};";
             filter.Filters += $"{typeof(Drawable).FullName};";
             filter.Filters += $"{typeof(Logic).FullName};";
         }
