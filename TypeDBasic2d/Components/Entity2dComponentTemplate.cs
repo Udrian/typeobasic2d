@@ -1,7 +1,7 @@
 ﻿using TypeD.Components;
 using TypeD.Helpers;
 using TypeDBasic2d.Code.Entity;
-using TypeOEngine.Typedeaf.Core;
+using TypeDCore.Components;
 using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 
@@ -23,10 +23,7 @@ namespace TypeDBasic2d.Components
         /// <param name="filter">The <see cref="FilterHelper"/> instance to which the filter is applied. This parameter cannot be <see langword="null"/>.</param>
         public override void ChildrenFilter(FilterHelper filter)
         {
-            filter.Filters += $"{typeof(Entity).FullName};";
-            filter.Filters += $"{typeof(EntityData).FullName};";
-            filter.Filters += $"{typeof(Drawable).FullName};";
-            filter.Filters += $"{typeof(Logic).FullName};";
+            EntityComponentTemplate.FilterChildren(filter);
         }
     }
 }

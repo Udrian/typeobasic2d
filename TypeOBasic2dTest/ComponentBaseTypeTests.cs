@@ -2,6 +2,7 @@ using TypeD.Helpers;
 using TypeD;
 using TypeD.Models.Data;
 using TypeD.Models.Interfaces;
+using TypeD.Models.Providers.Interfaces;
 using TypeDBasic2d.Components;
 using TypeDCore.Code.Entity;
 using TypeDCore.Components;
@@ -51,6 +52,36 @@ public class ComponentBaseTypeTests
         var derivedData = Derive("CustomData", CoreComponent.EntityDataComponent());
         Assert.False(filter.Filter(derivedData.RootBaseComponent.FullName));
         Assert.True(filter.Filter(CoreComponent.SceneComponent().RootBaseComponent.FullName));
+    }
+
+    [Fact]
+    public void Entity2d_ChildFilterIncludesRegisteredServices()
+    {
+        var service = new Component { Namespace = "Test", ClassName = "InputService", Template = new ServiceTemplate() };
+        var provider = System.Reflection.DispatchProxy.Create<IComponentProvider, Entity2dTest.TestInterfaceProxy>();
+        ((Entity2dTest.TestInterfaceProxy)(object)provider).Handler = (method, _) =>
+            method.Name == nameof(IComponentProvider.GetBaseTypeComponents) ? new List<Component> { service } : null;
+        var resources = System.Reflection.DispatchProxy.Create<IResourceModel, Entity2dTest.TestInterfaceProxy>();
+        ((Entity2dTest.TestInterfaceProxy)(object)resources).Handler = (method, _) =>
+            method.IsGenericMethod && method.GetGenericArguments()[0] == typeof(IComponentProvider) ? provider : null;
+        var property = typeof(TypeD.ViewModel.ViewModelBase).GetProperty("ResourceModel")!;
+        var previous = property.GetValue(null);
+        property.SetValue(null, resources);
+        try
+        {
+            var filter = new FilterHelper { ExactMatch = true };
+            Basic2dComponent.Entity2dComponent().Template.ChildrenFilter(filter);
+            Assert.False(filter.Filter(service.FullName));
+            Assert.False(filter.Filter(EntityName));
+            Assert.False(filter.Filter(DrawableName));
+        }
+        finally { property.SetValue(null, previous); }
+    }
+
+    private sealed class ServiceTemplate : TypeD.Components.ComponentTemplate<EntityCode>, IGameServiceTemplate
+    {
+        public override void ChildrenFilter(FilterHelper filter) => filter.ExcludeAll = true;
+        public IEnumerable<string> GetInitializationCode(Component component, string serviceExpression) => Array.Empty<string>();
     }
 
     public static IEnumerable<object[]> DrawableDefinitions()
