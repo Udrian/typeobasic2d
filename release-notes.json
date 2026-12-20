@@ -1,3 +1,16 @@
 {
-  "releases": []
+  "releases": [
+    {
+      "version": "2.0.0",
+      "features": [
+        "Allow entity data, logic, and service children on 2D entities."
+      ],
+      "fixes": [
+        "Use TypeOInject for mouse input dependencies in polygon editing and selection."
+      ],
+      "breakingChanges": [
+        "Require TypeOCore 2.0.0, TypeODesktop 2.0.0, and TypeOTK 2.0.0; migrate custom engine references from removed IHas* APIs to TypeOInject."
+      ]
+    }
+  ]
 }
