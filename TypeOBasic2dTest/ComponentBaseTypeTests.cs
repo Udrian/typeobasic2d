@@ -176,10 +176,27 @@ public class ComponentBaseTypeTests
         parent.Children.Add(enemy);
         parent.Children.Add(shadow);
 
-        var method = typeof(TypeD.Code.ComponentTypeCode).GetMethod("GetPublicChildNames", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-        var names = (Dictionary<Component, string>)method.Invoke(new EntityCode(parent), null)!;
+        var generated = new TestEntityCode(parent).GenerateForTest();
 
-        Assert.Equal(new[] { "Enemy", "EnemySprite" }, names.Values.OrderBy(n => n).ToArray());
+        Assert.Contains("public Game.Enemy Enemy", generated);
+        Assert.Contains("public Game.EnemySprite EnemySprite", generated);
+        Assert.Contains("protected Game.Shadow Shadow", generated);
+        Assert.Contains("this.Enemy = this.Entities.Create<Game.Enemy>", generated);
+        Assert.Contains("this.EnemySprite = this.Enemy.Drawables.Create<Game.EnemySprite>", generated);
+        Assert.Contains("this.Shadow = this.Drawables.Create<Game.Shadow>", generated);
+    }
+
+    private sealed class TestEntityCode(Component component) : EntityCode(component)
+    {
+        public string GenerateForTest()
+        {
+            Writer.TargetFile = TypeDFile;
+            InitTypeDClass();
+            Writer.TargetFile = BaseFile;
+            InitClass();
+            Generate();
+            return TypeDFile.Output.ToString();
+        }
     }
 
     private static Component Derive(string name, Component baseComponent) => new()
