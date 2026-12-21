@@ -1,0 +1,460 @@
+using System.Text.Json;
+using TypeOEngine.Typedeaf.Core;
+using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Common;
+using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
+using TypeOEngine.Typedeaf.Core.Entities.Drawables;
+using TypeOEngine.Typedeaf.Core.Entities;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Entities;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Entities.Drawables;
+
+namespace TypeOBasic2dTest;
+
+public class AnimationEntityTests
+{
+    public sealed class AnimationGame : Game
+    {
+        public Action<AnimationScene> Verify { get; set; }
+        protected override void Initialize()
+        {
+            base.Initialize();
+            Verify(Scenes.SetScene<AnimationScene>());
+        }
+        protected override void Cleanup() => base.Cleanup();
+        public override void Update(double dt) => Exit();
+        public override void Draw() { }
+    }
+
+    public sealed class AnimationScene : Scene
+    {
+        protected override void Initialize() => base.Initialize();
+        protected override void Cleanup()
+        {
+            Entities.Clear();
+            Entities.ProcessRemovals();
+            Drawables.Clear();
+        }
+        public override void Update(double dt) { }
+        public override void Draw() { }
+        public override void OnEnter(Scene from) { }
+        public override void OnExit(Scene to) { }
+    }
+
+    public sealed class PoseDrawable : Drawable
+    {
+        [TypeOProperty]
+        public Vec2 Position { get; set; }
+        [TypeOProperty]
+        public Color Color { get; set; }
+        [TypeOProperty]
+        public string Label { get; set; } = "";
+        public int DrawCount { get; private set; }
+        protected override void Initialize() { }
+        protected override void Cleanup() { }
+        public override void Draw(ICanvas canvas) => DrawCount++;
+    }
+
+    public interface IInterfacePose
+    {
+        [TypeOProperty]
+        int Amount { get; set; }
+    }
+
+    public sealed class InterfacePoseDrawable : Drawable, IInterfacePose
+    {
+        public int Amount { get; set; }
+        protected override void Initialize() { }
+        protected override void Cleanup() { }
+        public override void Draw(ICanvas canvas) { }
+    }
+
+    public sealed class PoseEntity : Entity
+    {
+        [TypeOProperty]
+        public int Amount { get; set; }
+    }
+
+    public sealed class PoseData : EntityData
+    {
+        [TypeOProperty]
+        public int Amount { get; set; }
+        protected override void Initialize() { }
+    }
+
+    public sealed class PoseLogic : Logic
+    {
+        protected override void Initialize() { }
+        protected override void Cleanup() { }
+        public override void Update(double dt) { }
+    }
+
+    private static AnimationKeyframe Pose(int frame, Vec2 position, Color color, string label, bool interpolate = false) => new()
+    {
+        Frame = frame, Interpolate = interpolate,
+        Values = new()
+        {
+            ["Position"] = JsonSerializer.SerializeToElement(position, AnimationClip.SerializationOptions),
+            ["Color"] = JsonSerializer.SerializeToElement(color, AnimationClip.SerializationOptions),
+            ["Label"] = JsonSerializer.SerializeToElement(label)
+        }
+    };
+
+    private static void Run(Action<AnimationScene> verify)
+    {
+        var typeO = Assert.IsType<TypeO>(TypeO.Create<AnimationGame>("animation-test"));
+        ((AnimationGame)typeO.Context.Game).Verify = verify;
+        typeO.Start();
+    }
+
+    [Fact]
+    public void Layers_AnimateMultipleChildKindsAndBlendOverlapsWithoutChangingDrawOrder()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationEntity>("animation");
+            var shape = animation.Drawables.Create<PoseDrawable>("shape");
+            shape.Position = new Vec2(3, 4);
+            shape.Label = "base";
+            shape.DrawOrder = 17;
+            var entity = animation.Entities.Create<PoseEntity>("entity");
+            entity.Amount = 4;
+            var data = animation.CreateData<PoseData>("data");
+            data.Amount = 5;
+            var logic = animation.Logics.Create<PoseLogic>(id: "logic");
+            var lower = new AnimationLayer
+            {
+                Targets = new()
+                {
+                    new() { TargetId = "shape", Properties = new() { "Position", "Label" } },
+                    new() { TargetId = "entity", Properties = new() { "Amount" } },
+                    new() { TargetId = "data", Properties = new() { "Amount" } },
+                    new() { TargetId = "logic", Properties = new() { "Pause" } }
+                },
+                Keyframes = new() { new() { Frame = 5, TargetValues = new()
+                {
+                    ["shape"] = new() { ["Position"] = JsonSerializer.SerializeToElement(new Vec2(10, 20)),
+                        ["Label"] = JsonSerializer.SerializeToElement("lower"),
+                        ["Color"] = JsonSerializer.SerializeToElement(Color.White, AnimationClip.SerializationOptions) },
+                    ["entity"] = new() { ["Amount"] = JsonSerializer.SerializeToElement(10) },
+                    ["data"] = new() { ["Amount"] = JsonSerializer.SerializeToElement(15) },
+                    ["logic"] = new() { ["Pause"] = JsonSerializer.SerializeToElement(true) }
+                } } }
+            };
+            var upper = new AnimationLayer
+            {
+                Blend = true, Weight = 0.25,
+                Targets = new() { new() { TargetId = "shape", Properties = new() { "Position", "Label" } } },
+                Keyframes = new() { new() { Frame = 5, TargetValues = new()
+                {
+                    ["shape"] = new() { ["Position"] = JsonSerializer.SerializeToElement(new Vec2(30, 40)),
+                        ["Label"] = JsonSerializer.SerializeToElement("upper") }
+                } } }
+            };
+            var clip = new AnimationClip { Layers = new() { lower, upper } };
+            animation.Clip = clip;
+            animation.Seek(0);
+            Assert.Equal(new Vec2(3, 4), shape.Position);
+            Assert.Equal("base", shape.Label);
+            Assert.Equal(4, entity.Amount);
+            animation.Seek(5);
+            Assert.Equal(new Vec2(15, 25), shape.Position);
+            Assert.Equal("lower", shape.Label);
+            Assert.Equal(10, entity.Amount);
+            Assert.Equal(15, data.Amount);
+            Assert.True(logic.Pause);
+            Assert.Equal(17, shape.DrawOrder);
+            upper.Weight = 0.5;
+            animation.Clip = clip;
+            Assert.Equal(new Vec2(20, 30), shape.Position);
+            Assert.Equal("upper", shape.Label);
+            upper.Blend = false;
+            animation.Clip = clip;
+            Assert.Equal(new Vec2(30, 40), shape.Position);
+            clip.Layers.Reverse();
+            animation.Clip = clip;
+            Assert.Equal(new Vec2(10, 20), shape.Position);
+            animation.Seek(0);
+            Assert.Equal(new Vec2(3, 4), shape.Position);
+            Assert.Equal("base", shape.Label);
+            Assert.Equal(4, entity.Amount);
+            Assert.Equal(5, data.Amount);
+            Assert.False(logic.Pause);
+            animation.SetPreviewBaseValue(shape, "Position", new Vec2(6, 7));
+            animation.Seek(5);
+            animation.Seek(0);
+            Assert.Equal(new Vec2(6, 7), shape.Position);
+            animation.Clip = new AnimationClip();
+            Assert.Equal(17, shape.DrawOrder);
+        });
+    }
+
+    [Fact]
+    public void DisabledLayers_UseEarlierLayersOrBaseValuesWithoutHidingChildren()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationEntity>("animation");
+            var shape = animation.Drawables.Create<PoseDrawable>("shape");
+            shape.Position = new Vec2(3, 4);
+            var clip = new AnimationClip
+            {
+                Layers = new()
+                {
+                    new() { TargetId = "shape", Keyframes = new() { Pose(0, new Vec2(10, 20), Color.White, "lower") } },
+                    new() { TargetId = "shape", Blend = true, Weight = 0.5,
+                        Keyframes = new() { Pose(0, new Vec2(30, 40), Color.White, "upper") } }
+                }
+            };
+            animation.Clip = clip;
+            Assert.Equal(new Vec2(20, 30), shape.Position);
+            clip.Layers[1].Disabled = true;
+            animation.Clip = clip;
+            Assert.Equal(new Vec2(10, 20), shape.Position);
+            clip.Layers[0].Disabled = true;
+            var restored = AnimationClip.FromJson(clip.ToJson());
+            Assert.All(restored.Layers, layer => Assert.True(layer.Disabled));
+            animation.Clip = restored;
+            animation.Seek(10);
+            animation.Update(0.1);
+            Assert.Equal(new Vec2(3, 4), shape.Position);
+            Assert.False(shape.Hidden);
+            animation.SetPreviewBaseValue(shape, "Position", new Vec2(6, 7));
+            clip.Layers[1].Disabled = false;
+            animation.Clip = clip;
+            Assert.Equal(new Vec2(30, 40), shape.Position);
+            clip.Layers[1].Disabled = true;
+            animation.Clip = clip;
+            Assert.Equal(new Vec2(6, 7), shape.Position);
+            Assert.False(shape.Hidden);
+        });
+    }
+
+    [Fact]
+    public void Poses_HoldInterpolateAndSeekBackwardWithoutChangingDiscreteValues()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationEntity>("animation");
+            var target = animation.Drawables.Create<PoseDrawable>("pose");
+            var clip = new AnimationClip
+            {
+                EndFrame = 20,
+                Layers = new() { new() { TargetId = "pose", Keyframes = new()
+                {
+                    Pose(0, Vec2.Zero, new Color(255, 0, 0, 0), "first"),
+                    Pose(10, new Vec2(100, 50), new Color(255, 100, 100, 100), "second")
+                } } }
+            };
+            animation.Clip = clip;
+            animation.PrepareAnimation();
+            animation.Seek(5);
+            Assert.Equal(Vec2.Zero, target.Position);
+            clip.Layers[0].Keyframes[0].Interpolate = true;
+            animation.Clip = clip;
+            animation.PrepareAnimation();
+            animation.Seek(5);
+            Assert.Equal(new Vec2(50, 25), target.Position);
+            Assert.Equal(new Color(255, 50, 50, 50), target.Color);
+            Assert.Equal("first", target.Label);
+            animation.Seek(10);
+            Assert.Equal("second", target.Label);
+            animation.Seek(0);
+            Assert.Equal(Vec2.Zero, target.Position);
+            Assert.Equal("first", target.Label);
+            scene.DrawStack.Draw(null);
+            scene.DrawStack.Draw(null);
+            Assert.Equal(1, target.DrawCount);
+            Assert.Same(animation, target.Parent);
+            Assert.Same(scene.DrawStack, target.DrawStack);
+        });
+    }
+
+    [Fact]
+    public void Playback_UsesOwningUpdateLoopAndPreviewSuppressesRuntimeTime()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationEntity>("animation");
+            animation.Clip = new AnimationClip { EndFrame = 9, FramesPerSecond = 10, Loop = true };
+            animation.PrepareAnimation();
+            scene.UpdateLoop.Update(0);
+            scene.UpdateLoop.Update(0.35);
+            Assert.Equal(3, animation.CurrentFrame);
+            animation.SetPreviewFrame(7);
+            scene.UpdateLoop.Update(1);
+            Assert.Equal(7, animation.CurrentFrame);
+            animation.SetPreviewFrame(null);
+            scene.UpdateLoop.Update(0.5);
+            Assert.Equal(2, animation.CurrentFrame);
+            animation.Clip = new AnimationClip { EndFrame = 9, FramesPerSecond = 10 };
+            animation.PrepareAnimation();
+            animation.Play();
+            animation.Update(2);
+            Assert.Equal(9, animation.CurrentFrame);
+            Assert.False(animation.IsPlaying);
+            animation.Play();
+            Assert.Equal(0, animation.CurrentFrame);
+            animation.Remove();
+            scene.Entities.ProcessRemovals();
+            Assert.False(animation.Initialized);
+            scene.UpdateLoop.Update(0);
+        });
+    }
+
+    [Fact]
+    public void Layers_KeepBaseValuesBeforeFirstPoseAndCleanupDestroysOwnedDrawables()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationEntity>("animation");
+            var target = animation.Drawables.Create<PoseDrawable>("pose");
+            animation.Clip = new AnimationClip
+            {
+                Layers = new() { new() { TargetId = "pose", Keyframes = new() { Pose(10, Vec2.Zero, Color.White, "") } } }
+            };
+            animation.PrepareAnimation();
+            animation.Seek(0);
+            scene.DrawStack.Draw(null);
+            scene.DrawStack.Draw(null);
+            Assert.False(target.Hidden);
+            Assert.Equal(1, target.DrawCount);
+            animation.Seek(10);
+            scene.DrawStack.Draw(null);
+            Assert.False(target.Hidden);
+            Assert.Equal(2, target.DrawCount);
+            target.Hidden = true;
+            scene.DrawStack.Draw(null);
+            Assert.Equal(2, target.DrawCount);
+            animation.Remove();
+            scene.Entities.ProcessRemovals();
+            Assert.False(target.Initialized);
+            Assert.Empty(animation.Drawables.Get<Drawable>());
+        });
+    }
+
+    [Fact]
+    public void ClipSerialization_PreservesPosesAndRejectsDuplicateFramesAndMissingTargets()
+    {
+        var clip = new AnimationClip
+        {
+            Layers = new() { new() { TargetId = "shape", Keyframes = new() { Pose(0, new Vec2(3, 4), Color.White, "pose") } } }
+        };
+        var restored = AnimationClip.FromJson(clip.ToJson());
+        Assert.Equal(new Vec2(3, 4), restored.Layers[0].Keyframes[0].Values["Position"]
+            .Deserialize<Vec2>(AnimationClip.SerializationOptions));
+        clip.Layers[0].Keyframes.Add(Pose(0, Vec2.Zero, Color.White, ""));
+        Assert.Throws<InvalidOperationException>(clip.Validate);
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationEntity>("animation");
+            animation.Clip = restored;
+            Assert.Throws<InvalidOperationException>(animation.PrepareAnimation);
+        });
+    }
+
+    [Fact]
+    public void ClipAssignedBeforeChildren_IsPreparedAfterChildInitialization()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationEntity>("animation");
+            animation.AutoPlay = false;
+            animation.Clip = new AnimationClip
+            {
+                Layers = new() { new() { TargetId = "pose", Keyframes = new()
+                {
+                    Pose(0, new Vec2(12, 34), Color.White, "ready")
+                } } }
+            };
+            var target = animation.Drawables.Create<PoseDrawable>("pose");
+            animation.PrepareAnimation();
+            scene.DrawStack.Draw(null);
+            scene.DrawStack.Draw(null);
+            Assert.Equal(new Vec2(12, 34), target.Position);
+            Assert.Equal(1, target.DrawCount);
+            Assert.False(animation.IsPlaying);
+        });
+    }
+
+    [Fact]
+    public void Layers_DoNotControlDrawOrderOrVisibility()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationEntity>("animation");
+            var first = animation.Drawables.Create<PoseDrawable>("first");
+            var second = animation.Drawables.Create<PoseDrawable>("second");
+            var unlayered = animation.Drawables.Create<PoseDrawable>("unlayered");
+            first.DrawOrder = 7;
+            second.DrawOrder = 9;
+            unlayered.DrawOrder = 12;
+            animation.Clip = new AnimationClip { Layers = new()
+            {
+                new() { TargetId = "second" },
+                new() { TargetId = "first", Keyframes = new() { Pose(10, Vec2.Zero, Color.White, "") } }
+            } };
+            Assert.False(first.Hidden);
+            Assert.False(second.Hidden);
+            Assert.False(unlayered.Hidden);
+            scene.DrawStack.Draw(null);
+            scene.DrawStack.Draw(null);
+            Assert.Equal(1, first.DrawCount);
+            Assert.Equal(1, second.DrawCount);
+            Assert.Equal(1, unlayered.DrawCount);
+            animation.Seek(10);
+            scene.DrawStack.Draw(null);
+            Assert.Equal(2, first.DrawCount);
+            Assert.Equal(new Drawable[] { first, second, unlayered }, scene.DrawStack.GetDrawablesInDrawOrder());
+            animation.Seek(0);
+            animation.Clip = new AnimationClip();
+            Assert.False(first.Hidden);
+            Assert.Equal(7, first.DrawOrder);
+            Assert.Equal(9, second.DrawOrder);
+            Assert.Equal(12, unlayered.DrawOrder);
+        });
+    }
+
+    [Fact]
+    public void LegacyDrawOrderPose_DoesNotOverrideLayersAndInterfacePropertiesRemainAnimatable()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationEntity>("animation");
+            var texture = animation.Drawables.Create<DrawableTexture>("texture");
+            var other = animation.Drawables.Create<InterfacePoseDrawable>("other");
+            animation.Clip = AnimationClip.FromJson(new AnimationClip { Layers = new()
+            {
+                new() { TargetId = "texture", Keyframes = new()
+                {
+                    new() { Values = new()
+                    {
+                        ["DrawOrder"] = JsonSerializer.SerializeToElement(99),
+                        ["Position"] = JsonSerializer.SerializeToElement(new Vec2(12, 34), AnimationClip.SerializationOptions),
+                        ["Hidden"] = JsonSerializer.SerializeToElement(true)
+                    } }
+                } },
+                new() { TargetId = "other", Keyframes = new()
+                {
+                    new() { Values = new() { ["Amount"] = JsonSerializer.SerializeToElement(7) } }
+                } }
+            } }.ToJson());
+            Assert.Equal(new Vec2(12, 34), texture.Position);
+            Assert.True(texture.Hidden);
+            Assert.Equal(0, texture.DrawOrder);
+            Assert.Equal(0, other.DrawOrder);
+            Assert.Equal(7, other.Amount);
+            animation.Seek(1);
+            Assert.Equal(0, texture.DrawOrder);
+            animation.Clip = new AnimationClip { Layers = new()
+            {
+                new() { Targets = new() { new() { TargetId = "texture", Properties = new() { "DrawOrder" } } },
+                    Keyframes = new() { new() { TargetValues = new()
+                    {
+                        ["texture"] = new() { ["DrawOrder"] = JsonSerializer.SerializeToElement(4) }
+                    } } } }
+            } };
+            Assert.Equal(4, texture.DrawOrder);
+        });
+    }
+}

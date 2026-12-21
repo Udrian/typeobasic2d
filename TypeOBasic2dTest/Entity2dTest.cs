@@ -25,6 +25,9 @@ using TypeOEngine.Typedeaf.Core.Engine.Services.Input;
 using TypeOEngine.Typedeaf.Desktop.Engine.Hardwares.Interfaces;
 using TypeOEngine.Typedeaf.Desktop.Engine.Services;
 using MouseButton = OpenTK.Windowing.GraphicsLibraryFramework.MouseButton;
+using System.Text.Json;
+using TypeOEngine.Typedeaf.Core.Entities.Drawables;
+using TypeOBasic2d.Typedeaf.Basic2d.Entities.Drawables.Primitives;
 
 namespace TypeOBasic2dTest
 {
@@ -95,6 +98,57 @@ namespace TypeOBasic2dTest
             Assert.Equal(Vec2.Zero, box.Size);
             Assert.Equal(Vec2.Zero, box.Origin);
             Assert.Equal(SizeMode.Auto, box.SizeMode);
+        }
+
+        [Fact]
+        public void AnimationEntity_AnimatesAll2dTypesAndPreservesTheirEntityTransform()
+        {
+            var box = StartScene().Entities.Create<Box>();
+            box.Position = new Vec2(100, 50);
+            box.Scale = new Vec2(2, 2);
+            var animation = box.Entities.Create<AnimationEntity>("animation");
+            animation.Position = new Vec2(3, 4);
+            var triangle = animation.Drawables.Create<DrawableTriangle>("triangle");
+            var polygon = animation.Drawables.Create<DrawablePolygon>("polygon");
+            var texture = animation.Drawables.Create<DrawableTexture>("texture");
+            AnimationKeyframe Pose(int frame, int offset) => new()
+            {
+                Frame = frame, Interpolate = true, Values = new()
+                {
+                    ["Position"] = JsonSerializer.SerializeToElement(new Vec2(offset, offset), AnimationClip.SerializationOptions),
+                    ["Color"] = JsonSerializer.SerializeToElement(new Color(255, offset, offset, offset), AnimationClip.SerializationOptions)
+                }
+            };
+            var polygonStart = Pose(0, 5);
+            polygonStart.Values["Points"] = JsonSerializer.SerializeToElement(new List<PolygonPoint>
+            {
+                new(new Vec2(0, 0)), new(new Vec2(10, 0)), new(new Vec2(0, 10))
+            }, AnimationClip.SerializationOptions);
+            var polygonEnd = Pose(10, 15);
+            polygonEnd.Values["Points"] = JsonSerializer.SerializeToElement(new List<PolygonPoint>
+            {
+                new(new Vec2(10, 10)), new(new Vec2(20, 10)), new(new Vec2(10, 20))
+            }, AnimationClip.SerializationOptions);
+            animation.Clip = new AnimationClip { Layers = new()
+            {
+                new() { TargetId = "triangle", Keyframes = new() { Pose(0, 5), Pose(10, 15) } },
+                new() { TargetId = "polygon", Keyframes = new() { polygonStart, polygonEnd } },
+                new() { TargetId = "texture", Keyframes = new() { Pose(0, 5), Pose(10, 15) } }
+            } };
+            animation.PrepareAnimation();
+            animation.Seek(5);
+            foreach (var drawable in new Drawable2d[] { triangle, polygon, texture })
+            {
+                Assert.Equal(new Vec2(10, 10), drawable.Position);
+                Assert.Same(animation, drawable.Parent);
+                Assert.Equal(new Vec2(126, 78), drawable.WorldPosition);
+                Assert.Equal(new Vec2(1, 1), drawable.WorldDeltaToLocal(new Vec2(2, 2)));
+            }
+            Assert.Equal(new Vec2(5, 5), polygon.Points[0].Position);
+            animation.Seek(0);
+            Assert.Equal(Vec2.Zero, polygon.Points[0].Position);
+            animation.Remove();
+            box.Entities.ProcessRemovals();
         }
 
         [Fact]

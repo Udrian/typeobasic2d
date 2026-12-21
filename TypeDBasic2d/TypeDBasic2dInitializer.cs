@@ -85,6 +85,7 @@ namespace TypeDBasic2d
             DebugDrawableKeys = new Dictionary<object, string>(ReferenceEqualityComparer.Instance);
 
             ComponentProvider.AddBaseTypeComponent(Basic2dComponent.Entity2dComponent());
+            ComponentProvider.AddBaseTypeComponent(Basic2dComponent.AnimationEntityComponent());
             ComponentProvider.AddBaseTypeComponent(Basic2dComponent.Drawable2dComponent());
             ComponentProvider.AddBaseTypeComponent(Basic2dComponent.DrawableTextureComponent());
             ComponentProvider.AddBaseTypeComponent(Basic2dComponent.DrawableFontComponent());
@@ -118,6 +119,7 @@ namespace TypeDBasic2d
         {
             // Data
             ComponentProvider.RemoveBaseTypeComponent(Basic2dComponent.Entity2dComponent());
+            ComponentProvider.RemoveBaseTypeComponent(Basic2dComponent.AnimationEntityComponent());
             ComponentProvider.RemoveBaseTypeComponent(Basic2dComponent.Drawable2dComponent());
             ComponentProvider.RemoveBaseTypeComponent(Basic2dComponent.DrawableTextureComponent());
             ComponentProvider.RemoveBaseTypeComponent(Basic2dComponent.DrawableFontComponent());
