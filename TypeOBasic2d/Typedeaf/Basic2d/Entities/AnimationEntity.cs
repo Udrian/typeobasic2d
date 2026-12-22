@@ -297,6 +297,17 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
         _baseValues.Clear();
     }
 
+    /// <inheritdoc/>
+    public bool IsChildVisible(TypeOObject child)
+    {
+        ArgumentNullException.ThrowIfNull(child);
+        return Clip.Layers.Any(layer => IsLayerEnabled(layer.Name, layer.Disabled)
+            && layer.Targets.Any(target => target.TargetId == child.ID));
+    }
+
+    private bool IsLayerEnabled(string name, bool disabled) =>
+        (_preview || _includedLayers == null) ? !disabled : _includedLayers.Contains(name);
+
     private void ApplyFrame()
     {
         if (!_prepared) return;
@@ -304,7 +315,7 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
         var applied = new HashSet<(TypeOObject Target, PropertyInfo Property)>();
         foreach (var layer in _layers)
         {
-            if ((_preview || _includedLayers == null) ? layer.Disabled : !_includedLayers.Contains(layer.Name)) continue;
+            if (!IsLayerEnabled(layer.Name, layer.Disabled)) continue;
             foreach (var track in layer.Tracks)
             {
                 if (!track.Target.Initialized) continue;

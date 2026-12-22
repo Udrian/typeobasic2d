@@ -5,6 +5,7 @@ using TypeOEngine.Typedeaf.Basic2d.Engine.Graphics;
 using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
+using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities.Drawables;
 
@@ -53,12 +54,16 @@ namespace TypeDBasic2d.Typedeaf.Core.Entities.Drawables
         /// </summary>
         public IEditorToolModel EditorToolModel { get; set; }
 
+        internal bool IsVisibleInAnimation => TypeOObject == null || AnimationVisibility.IsVisible(TypeOObject);
+
         /// <summary>
         /// Draws the outline when it is visible for the current display settings.
         /// </summary>
         /// <param name="canvas">The canvas to draw on.</param>
         public override void Draw(ICanvas canvas)
         {
+            if (!IsVisibleInAnimation)
+                return;
             var display = EditorToolModel;
             // The selected bounding boxes stay visible even when bounding boxes are hidden
             if (display != null && !display.ShowBoundingBoxes && !Focused)
@@ -100,6 +105,8 @@ namespace TypeDBasic2d.Typedeaf.Core.Entities.Drawables
         /// <returns><c>true</c> if the point is inside the area; otherwise <c>false</c>.</returns>
         public bool ContainsPoint(Vec2 point)
         {
+            if (!IsVisibleInAnimation)
+                return false;
             var (topLeft, topRight, bottomRight, bottomLeft) = GetWorldCorners();
             var area = 0.0;
             var hasPositiveCross = false;

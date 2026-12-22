@@ -31,6 +31,47 @@ are preserved; hold keys are added when needed for stepped sprite playback.
 A locked key anywhere in the generated range prevents the operation without
 changing anything. **Cancel** leaves the animation unchanged.
 
+### Import an Aseprite animation
+
+Right-click in the **Component Browser** or **Component Explorer** and choose
+**Import Aseprite animation...** (also available in the command palette). Select
+the exported JSON file and sprite-sheet image, a component name prefix and
+namespace, then choose either:
+
+- **One AnimationEntity component per tag**, with its own texture drawable,
+  duration and loop setting.
+- **One AnimationEntity with a layer and drawable per tag**. Only the first new
+  layer is enabled initially; select other layers through the Timeline or Graph.
+  Layers share the longest tag duration and one loop setting, initially taken
+  from the first tag. Shorter tags hold their final pose.
+
+Review the generated components before choosing **Import and save**. Cancel
+does not create components or copy images. Both JSON hash and array exports are
+accepted in export order. Untagged sheets become one animation. Forward, reverse
+and both ping-pong directions are supported. Finite tag repeats are expanded;
+absent/zero repeats loop. Millisecond durations use an exact timeline rate when
+possible (up to 240 FPS), otherwise cumulative boundaries are rounded to the
+nearest frame. Durations too short or long for the timeline are rejected.
+
+Packed, trimmed and rotated sprites are expanded into uniform tiles, padded to
+the largest original source size. The normalized PNG is stored in project
+content under **Aseprite**; original files are untouched. Imports are limited to
+4096-pixel tiles, a 16384-pixel sheet height and 16 megapixels.
+
+To reimport, select the saved import in the wizard and choose the updated source
+files. Import mappings are stored under **TypeO/editor/aseprite**; keep these
+files with the project. Existing component names, drawable IDs, transforms,
+graphs, layer display/blend settings, unrelated children and layers are
+preserved. Imported sprite keys, texture paths and tile settings are replaced.
+Locked imported keys prevent updating. Move custom animation tracks to a
+separate layer before updating an imported layer. Removed or renamed tags are
+retained rather than deleted, and new tags are added. Keep imported layer names
+and drawable IDs intact so they can be matched on subsequent imports.
+
+An existing import retains its layout and component naming; create a new import
+to choose a different layout. Previous generated PNGs are kept because existing
+component instances may still reference them.
+
 ## Animation entity
 
 Create an entity type based on **AnimationEntity**, which inherits **Entity2d**.
@@ -39,7 +80,15 @@ child and open **View > Panels > Timeline**. Assign drawable layers and record
 frame poses, optionally interpolating toward the next pose.
 
 The entity provides normal Entity2d transforms; its drawable children use the
-normal scene draw stack. Timeline layers control their visibility and order.
+normal scene draw stack. Children must belong to at least one enabled Timeline
+layer to render; unassigned children and descendants of disabled animation
+branches are hidden. Layer visibility does not overwrite **Hidden**, and drawable
+**DrawOrder** still controls stacking.
+Select a Timeline layer and choose **Set active**, or right-click it and choose
+**Set active layer**, to disable all other layers and enable that one.
+Selection alone does not change visibility. The same action is available on an
+AnimationEntity in the Component Explorer under **Set active layer > layer name**.
+Both actions save the Clip change and support undo/redo.
 Animation data is saved in **Clip** with undo/redo and generated runtime playback.
 See the [Timeline workflow](../typeocore/README.md#editor-timeline) for details.
 
@@ -82,3 +131,5 @@ completion. Loop fires once per update that wraps, reporting the resulting frame
 Automatic playback emits Start on its first runtime update, after Graph
 subscriptions are connected. Timeline preview uses the saved layers and does not
 emit playback lifecycle events.
+When **Play.Layers** overrides the saved enabled layers, the same override
+controls which children are visible; Timeline preview still uses the saved setup.

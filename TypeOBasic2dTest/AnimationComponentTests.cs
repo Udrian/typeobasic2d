@@ -3,6 +3,9 @@ using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using TypeD.Helpers;
+using TypeD.Commands;
+using TypeD.Models.Data.Hooks;
+using TypeD.Models.Data.SaveContexts;
 using TypeD.Models.Data;
 using TypeD.Models.Data.PropertyDefinitions;
 using TypeD.Models.Interfaces;
@@ -25,6 +28,85 @@ namespace TypeOBasic2dTest;
 [Collection("EditorStaticResources")]
 public class AnimationComponentTests
 {
+    [Fact]
+    public void ExplorerActiveLayer_ChangesOnlySelectedInstanceAndSupportsOneUndo()
+    {
+        var project = (Project)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Project));
+        var owner = new Component { ClassName = "Owner", Namespace = "Game", Template = new Entity2dComponentTemplate() };
+        var animation = new Component { BaseInheritedComponent = Basic2dComponent.AnimationEntityComponent() };
+        typeof(Component).GetProperty(nameof(Component.ParentComponent)).SetValue(animation, owner);
+        owner.Children.Add(animation);
+        var original = new AnimationClip { EndFrame = 20, FramesPerSecond = 10, Loop = true, Layers = new()
+        {
+            new() { Name = "Idle", Blend = true, Weight = 0.3 },
+            new() { Name = "Run" }, new() { Name = "Jump", Disabled = true }
+        } };
+        var property = new Property { Name = "Clip", Type = typeof(AnimationClip), Value = original };
+        animation.Properties.Add(property);
+        var hooks = (IHookModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.HookModel", true));
+        var history = (ICommandHistoryModel)Activator.CreateInstance(typeof(Component).Assembly.GetType("TypeD.Models.CommandHistoryModel", true));
+        var saved = new ComponentSaveContext { Components = new() };
+        var errors = new List<string>();
+        CustomCommand changeProperty = null;
+        var registry = Proxy<IEditorCommandRegistry>((method, args) =>
+        {
+            if (method.Name == nameof(IEditorCommandRegistry.Register)) return new EmptyRegistration();
+            if (method.Name != nameof(IEditorCommandRegistry.Execute)) throw new NotSupportedException(method.Name);
+            Assert.Equal("component.change-property", args[0]);
+            if (!changeProperty.CanExecute(args[1])) return false;
+            changeProperty.Execute(args[1]);
+            return true;
+        });
+        var resources = Proxy<IResourceModel>((method, _) =>
+        {
+            var service = method.GetGenericArguments()[0];
+            if (service == typeof(IEditorCommandRegistry)) return registry;
+            if (service == typeof(IHookModel)) return hooks;
+            if (service == typeof(ICommandHistoryModel)) return history;
+            if (service == typeof(INodeSelectionModel)) return Proxy<INodeSelectionModel>((_, _) => null);
+            if (service == typeof(IProjectModel)) return Proxy<IProjectModel>((_, _) => null);
+            if (service == typeof(ISaveModel)) return Proxy<ISaveModel>((method, _) =>
+                method.Name == nameof(ISaveModel.GetSaveContext) ? saved : null);
+            if (service == typeof(ILogModel)) return Proxy<ILogModel>((_, args) => { errors.Add((string)args[0]); return null; });
+            throw new NotSupportedException(service.Name);
+        });
+        changeProperty = (CustomCommand)Activator.CreateInstance(typeof(CoreComponent).Assembly.GetType(
+            "TypeDCore.Commands.ChangePropertyCommand", true), new object[] { resources });
+        using var registration = (IDisposable)changeProperty;
+        var initializer = new TypeDBasic2dInitializer();
+        typeof(TypeD.TypeDModuleInitializer).GetProperty(nameof(TypeD.TypeDModuleInitializer.Resources)).SetValue(initializer, resources);
+        typeof(TypeDBasic2dInitializer).GetProperty("Project", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(initializer, project);
+        var hook = new ComponentContextMenuHook
+        {
+            Project = project, OpenedComponent = owner, SelectedComponent = animation, Menu = new TypeD.View.Menu()
+        };
+        initializer.ConfigureAnimationLayers(hook);
+        var submenu = Assert.Single(hook.Menu.Items);
+        Assert.Equal("_Set active layer", submenu.Name);
+        Assert.Equal(new[] { "Idle", "Run", "Jump" }, submenu.Items.Select(item => item.Name));
+        submenu.Items[2].Click(null);
+        var updated = Assert.IsType<AnimationClip>(property.Value);
+        Assert.Equal(new[] { true, true, false }, updated.Layers.Select(layer => layer.Disabled));
+        Assert.Equal(new[] { false, false, true }, original.Layers.Select(layer => layer.Disabled));
+        Assert.Equal(0.3, updated.Layers[0].Weight);
+        Assert.True(updated.Layers[0].Blend);
+        Assert.True(updated.Loop);
+        Assert.Equal(20, updated.EndFrame);
+        Assert.Same(owner, Assert.Single(saved.Components));
+        Assert.Single(history.Entries);
+        Assert.True(history.Undo());
+        Assert.Same(original, property.Value);
+        Assert.True(history.Redo());
+        Assert.Same(updated, property.Value);
+        submenu.Items[0].Click(null);
+        Assert.Same(updated, property.Value);
+        Assert.Single(errors);
+        property.ReadOnly = true;
+        hook.Menu = new TypeD.View.Menu();
+        initializer.ConfigureAnimationLayers(hook);
+        Assert.False(Assert.Single(hook.Menu.Items).IsEnabled);
+    }
+
     [Fact]
     public void PlayPayload_OffersTargetLayerNamesIncludingDisabledLayers()
     {
@@ -350,6 +432,11 @@ public class AnimationComponentTests
     {
         public Func<MethodInfo, object[], object> Callback { get; set; }
         protected override object Invoke(MethodInfo targetMethod, object[] args) => Callback(targetMethod, args);
+    }
+
+    private sealed class EmptyRegistration : IDisposable
+    {
+        public void Dispose() { }
     }
 }
 

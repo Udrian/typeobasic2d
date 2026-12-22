@@ -156,7 +156,7 @@ namespace TypeDBasic2d.Typedeaf.Core.Entities.Drawables
             // Gizmos keep the same size on screen at any zoom of the editor camera
             UnitsPerPixel = canvas.WorldScale > 0 ? 1 / canvas.WorldScale : 1;
 
-            var drawables = GetDebugDrawables();
+            var drawables = GetDebugDrawables().Where(drawable => drawable.IsVisibleInAnimation).ToList();
             var mousePos = MouseInputService.MousePosition;
 
             // Only the topmost node under the cursor is hovered
@@ -511,7 +511,7 @@ namespace TypeDBasic2d.Typedeaf.Core.Entities.Drawables
                 var dragged = dragItems.Select(d => (object)d.TypeOObject).ToHashSet();
                 foreach (var drawable in GetDebugDrawables())
                 {
-                    if (dragItems.Contains(drawable) || drawable.Component?.IsVisible == false || HasAncestorIn(drawable.TypeOObject, dragged))
+                    if (!drawable.IsVisibleInAnimation || dragItems.Contains(drawable) || drawable.Component?.IsVisible == false || HasAncestorIn(drawable.TypeOObject, dragged))
                         continue;
                     var bounds = drawable.GetBounds();
                     if (bounds.Size.X > 0 || bounds.Size.Y > 0)

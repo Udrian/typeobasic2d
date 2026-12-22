@@ -10,6 +10,8 @@ using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities.Drawables;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Engine.Events;
+using TypeDBasic2d.Typedeaf.Core.Entities.Drawables;
+using TypeD.Models.Data;
 
 namespace TypeOBasic2dTest;
 
@@ -107,6 +109,73 @@ public class AnimationEntityTests
         var typeO = Assert.IsType<TypeO>(TypeO.Create<AnimationGame>("animation-test"));
         ((AnimationGame)typeO.Context.Game).Verify = verify;
         typeO.Start();
+    }
+
+    [Fact]
+    public void LayerVisibility_GatesDrawingPickingAndDescendantsWithoutChangingHidden()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationEntity>("animation");
+            var first = animation.Drawables.Create<PoseDrawable>("first");
+            var second = animation.Drawables.Create<PoseDrawable>("second");
+            var shared = animation.Drawables.Create<PoseDrawable>("shared");
+            var unlayered = animation.Drawables.Create<PoseDrawable>("unlayered");
+            var branch = animation.Entities.Create<PoseEntity>("branch");
+            var nested = branch.Drawables.Create<PoseDrawable>("nested");
+            var unrelated = scene.Drawables.Create<PoseDrawable>("unrelated");
+            animation.Clip = new AnimationClip { Layers = new()
+            {
+                new() { Name = "First", Targets = new()
+                {
+                    new() { TargetId = first.ID }, new() { TargetId = shared.ID }, new() { TargetId = branch.ID }
+                } },
+                new() { Name = "Second", Disabled = true, Targets = new()
+                {
+                    new() { TargetId = second.ID }, new() { TargetId = shared.ID }
+                } }
+            } };
+            var overlay = new Debug2DDrawable
+            {
+                TypeOObject = first, Component = new Component(), Size = new Vec2(10, 10)
+            };
+            scene.DrawStack.Draw(null);
+            scene.DrawStack.Draw(null);
+            Assert.Equal(new[] { 1, 0, 1, 0, 1, 1 },
+                new[] { first.DrawCount, second.DrawCount, shared.DrawCount, unlayered.DrawCount, nested.DrawCount, unrelated.DrawCount });
+            Assert.Same(overlay, SelectionController2DDrawable.PickTopMost(new[] { overlay }, new Vec2(5, 5)));
+            var saved = animation.Clip.Copy();
+            saved.SetActiveLayer(1);
+            animation.Clip = saved;
+            scene.DrawStack.Draw(null);
+            Assert.Equal(new[] { 1, 1, 2, 0, 1 },
+                new[] { first.DrawCount, second.DrawCount, shared.DrawCount, unlayered.DrawCount, nested.DrawCount });
+            Assert.Null(SelectionController2DDrawable.PickTopMost(new[] { overlay }, new Vec2(5, 5)));
+            Assert.False(first.Hidden);
+            Assert.False(unlayered.Hidden);
+            animation.PlayAnimation(new PlayAnimationEvent { Layers = new() { "First" } });
+            scene.DrawStack.Draw(null);
+            Assert.Equal(2, first.DrawCount);
+            Assert.Equal(1, second.DrawCount);
+            Assert.Equal(2, nested.DrawCount);
+            first.Hidden = true;
+            scene.DrawStack.Draw(null);
+            Assert.Equal(2, first.DrawCount);
+            first.Hidden = false;
+            animation.SetPreviewFrame(0);
+            scene.DrawStack.Draw(null);
+            Assert.Equal(2, first.DrawCount);
+            Assert.Equal(2, second.DrawCount);
+            animation.SetPreviewFrame(null);
+            scene.DrawStack.Draw(null);
+            Assert.Equal(3, first.DrawCount);
+            Assert.Equal(2, second.DrawCount);
+            Assert.Equal(saved.ToJson(), animation.Clip.ToJson());
+            animation.Clip = new AnimationClip();
+            scene.DrawStack.Draw(null);
+            Assert.Equal(3, first.DrawCount);
+            Assert.Equal(2, second.DrawCount);
+        });
     }
 
     [Fact]
@@ -383,7 +452,7 @@ public class AnimationEntityTests
     }
 
     [Fact]
-    public void DisabledLayers_UseEarlierLayersOrBaseValuesWithoutHidingChildren()
+    public void DisabledLayers_RestoreBaseValuesWithoutOverwritingHiddenSettings()
     {
         Run(scene =>
         {
@@ -571,7 +640,7 @@ public class AnimationEntityTests
     }
 
     [Fact]
-    public void Layers_DoNotControlDrawOrderOrVisibility()
+    public void Layers_ControlVisibilityWithoutChangingDrawOrderOrHiddenSettings()
     {
         Run(scene =>
         {
@@ -594,13 +663,15 @@ public class AnimationEntityTests
             scene.DrawStack.Draw(null);
             Assert.Equal(1, first.DrawCount);
             Assert.Equal(1, second.DrawCount);
-            Assert.Equal(1, unlayered.DrawCount);
+            Assert.Equal(0, unlayered.DrawCount);
             animation.Seek(10);
             scene.DrawStack.Draw(null);
             Assert.Equal(2, first.DrawCount);
             Assert.Equal(new Drawable[] { first, second, unlayered }, scene.DrawStack.GetDrawablesInDrawOrder());
             animation.Seek(0);
             animation.Clip = new AnimationClip();
+            scene.DrawStack.Draw(null);
+            Assert.Equal(2, first.DrawCount);
             Assert.False(first.Hidden);
             Assert.Equal(7, first.DrawOrder);
             Assert.Equal(9, second.DrawOrder);

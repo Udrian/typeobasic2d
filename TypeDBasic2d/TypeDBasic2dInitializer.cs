@@ -70,6 +70,7 @@ namespace TypeDBasic2d
         volatile PropertyEditorSession PolygonSession;
         List<Component> SelectedComponents { get; set; } = new List<Component>();
         TextureAnimationTimeline TextureAnimationTimeline { get; set; }
+        AsepriteImportWorkflow AsepriteImportWorkflow { get; set; }
 
         public override void Initializer(Project project)
         {
@@ -101,6 +102,7 @@ namespace TypeDBasic2d
             PropertyModel.Register(new PolygonPointListPropertyDefinition());
             PropertyModel.RegisterTemplate(new PolygonPointsPropertyTemplate());
             TextureAnimationTimeline = new TextureAnimationTimeline(project, Resources);
+            AsepriteImportWorkflow = new AsepriteImportWorkflow(project, Resources);
 
             // Hooks
             HookModel.AddHook<TypeOObjectAddedToViewHook>(AddDebugDrawableComponent);
@@ -116,6 +118,7 @@ namespace TypeDBasic2d
             HookModel.AddHook<ExtractPropertiesHook>(ExtractPolygonProperties);
             HookModel.AddHook<ViewerDoubleClickHook>(ViewerDoubleClicked);
             HookModel.AddHook<ComponentContextMenuHook>(ComponentContextMenuOpened);
+            HookModel.AddHook<ComponentContextMenuHook>(ConfigureAnimationLayers);
             HookModel.AddHook<EventGraphPayloadPropertyHook>(ConfigureAnimationPayload);
 
             // Content
@@ -124,6 +127,8 @@ namespace TypeDBasic2d
 
         public override void Uninitializer()
         {
+            AsepriteImportWorkflow?.Dispose();
+            AsepriteImportWorkflow = null;
             TextureAnimationTimeline?.Dispose();
             TextureAnimationTimeline = null;
             // Data
@@ -154,6 +159,7 @@ namespace TypeDBasic2d
             HookModel.RemoveHook<ExtractPropertiesHook>(ExtractPolygonProperties);
             HookModel.RemoveHook<ViewerDoubleClickHook>(ViewerDoubleClicked);
             HookModel.RemoveHook<ComponentContextMenuHook>(ComponentContextMenuOpened);
+            HookModel.RemoveHook<ComponentContextMenuHook>(ConfigureAnimationLayers);
             HookModel.RemoveHook<EventGraphPayloadPropertyHook>(ConfigureAnimationPayload);
             ClearDebugDrawablesMap();
         }
@@ -175,6 +181,53 @@ namespace TypeDBasic2d
             var names = clip.Layers.Select(layer => layer.Name).Where(name => !string.IsNullOrWhiteSpace(name))
                 .Distinct(StringComparer.Ordinal).ToArray();
             hook.Property.DynamicOptions = _ => names;
+        }
+
+        internal void ConfigureAnimationLayers(ComponentContextMenuHook hook)
+        {
+            var component = hook.SelectedComponent ?? hook.OpenedComponent;
+            var project = hook.Project ?? Project;
+            if (!ReferenceEquals(project, Project) || hook.Menu == null
+                || component?.HasInterface(typeof(IAnimationPlayer)) != true)
+                return;
+            var property = component.Properties.FirstOrDefault(property => property.Name == nameof(IAnimationPlayer.Clip));
+            if (property?.Value is not AnimationClip clip)
+            {
+                Resources.Get<ILogModel>().Log($"Cannot select an active layer for '{component.Name}': its Clip property is unavailable.");
+                return;
+            }
+            var menu = new MenuItem
+            {
+                Name = "_Set active layer",
+                IsEnabled = !component.Removed && !component.IsPropertyReadOnly(property) && clip.Layers.Count > 0
+            };
+            foreach (var layer in clip.Layers)
+            {
+                var name = string.IsNullOrWhiteSpace(layer.Name) ? $"Layer {clip.Layers.IndexOf(layer) + 1}" : layer.Name;
+                menu.Items.Add(new MenuItem(name, _ =>
+                {
+                    try
+                    {
+                        if (!ReferenceEquals(property.Value, clip) || component.Removed || component.IsPropertyReadOnly(property))
+                            throw new InvalidOperationException("The animation changed or is read-only. Reopen the active layer menu.");
+                        var index = clip.Layers.IndexOf(layer);
+                        var updated = clip.Copy();
+                        updated.SetActiveLayer(index);
+                        if (clip.Layers.Select(layer => layer.Disabled).SequenceEqual(updated.Layers.Select(layer => layer.Disabled)))
+                            return;
+                        if (!Resources.Get<IEditorCommandRegistry>().Execute("component.change-property", new ChangePropertyCommandData
+                        {
+                            Project = project, Component = component, Property = property, Value = updated
+                        }))
+                            throw new InvalidOperationException("Could not change the active animation layer.");
+                    }
+                    catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or System.Text.Json.JsonException or NotSupportedException)
+                    {
+                        Resources.Get<ILogModel>().Log($"Could not set active animation layer: {exception}");
+                    }
+                }) { IsEnabled = menu.IsEnabled });
+            }
+            hook.Menu.Items.Add(menu);
         }
 
         internal void AddDebugDrawableComponent(TypeOObjectAddedToViewHook hook)
