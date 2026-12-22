@@ -1,6 +1,17 @@
 {
   "releases": [
     {
+      "version": "2.1.0",
+      "features": [
+        "Add AnimationEntity playback, layered animation, interpolation, and timeline events.",
+        "Add sprite-sheet tiling, tile animation generation, and Aseprite import."
+      ],
+      "fixes": [
+        "Clamp sprite-sheet sampling to the selected frame and preserve readable Aseprite import names."
+      ],
+      "breakingChanges": []
+    },
+    {
       "version": "2.0.0",
       "features": [
         "Allow entity data, logic, and service children on 2D entities."
