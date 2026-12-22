@@ -29,6 +29,7 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
     private bool _started;
     private bool _pause;
     private bool _startPending;
+    private long PlaybackRevision;
     private HashSet<string> _includedLayers;
     private bool? _loopOverride;
     private readonly Dictionary<(Type Type, string Path), Content> _content = new();
@@ -42,6 +43,7 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
         {
             value ??= new AnimationClip();
             value.Validate();
+            PlaybackRevision++;
             _clip = value.Copy();
             _includedLayers = null;
             _loopOverride = null;
@@ -61,6 +63,7 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
         set
         {
             if (_pause == value) return;
+            PlaybackRevision++;
             _pause = value;
             if (IsPlaying) Emit(value ? OnAnimationPause : OnAnimationResume);
         }
@@ -177,6 +180,7 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
     /// <summary>Seeks to a whole frame and applies its pose. PrepareAnimation must have been called first.</summary>
     public void Seek(int frame)
     {
+        PlaybackRevision++;
         _position = Math.Clamp(frame, 0, Clip.EndFrame);
         ApplyFrame();
     }
@@ -241,11 +245,17 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
 
     private void StartPlayback()
     {
+        var revision = ++PlaybackRevision;
         _started = true;
         IsPlaying = true;
         _startPending = !_prepared;
         ApplyFrame();
-        if (!_startPending) Emit(OnAnimationStart);
+        if (!_startPending)
+        {
+            Emit(OnAnimationStart);
+            if (PlaybackRevision == revision && IsPlaying && !Pause && !_preview && Initialized)
+                EmitMarkers(Clip.EventsAt(CurrentFrame, layer => IsLayerEnabled(layer.Name, layer.Disabled)));
+        }
     }
 
     /// <summary>Stops playback without resetting time.</summary>
@@ -254,6 +264,7 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
     {
         _started = true;
         if (!IsPlaying) return;
+        PlaybackRevision++;
         IsPlaying = false;
         _startPending = false;
         Emit(OnAnimationStop);
@@ -264,6 +275,32 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
         if (Initialized && !_preview) signal.Emit(new AnimationFrameEvent { Frame = CurrentFrame });
     }
 
+    private bool EmitMarkers(IEnumerable<AnimationEvent> markers, bool applyMarkerFrame = false)
+    {
+        var revision = PlaybackRevision;
+        foreach (var marker in markers)
+        {
+            if (!Initialized) return false;
+            if (applyMarkerFrame)
+            {
+                _position = marker.Frame;
+                ApplyFrame();
+            }
+            Events.GetOrCreateLocalSignal<TypeOEvent>(marker.Name).Emit(new TypeOEvent());
+            if (PlaybackRevision != revision || !IsPlaying || Pause || _preview || !Initialized) return false;
+        }
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public void EmitPreviewEvents(IReadOnlyList<string> names)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        if (!_preview || !Initialized) return;
+        foreach (var name in names)
+            Events.GetOrCreateLocalSignal<TypeOEvent>(name).Emit(new TypeOEvent());
+    }
+
     /// <inheritdoc/>
     public virtual void Update(double dt)
     {
@@ -272,10 +309,17 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
         if (_startPending)
         {
             _startPending = false;
+            var revision = PlaybackRevision;
             Emit(OnAnimationStart);
-            if (Pause || !IsPlaying || _preview || !_prepared || !Initialized) return;
+            if (PlaybackRevision != revision || Pause || !IsPlaying || _preview || !_prepared || !Initialized) return;
+            if (!EmitMarkers(Clip.EventsAt(CurrentFrame, layer => IsLayerEnabled(layer.Name, layer.Disabled)))) return;
         }
-        _position += dt * Clip.FramesPerSecond;
+        var clip = Clip;
+        var previous = _position;
+        var distance = dt * Clip.FramesPerSecond;
+        if (!double.IsFinite(distance) || !double.IsFinite(previous + distance))
+            throw new ArgumentOutOfRangeException(nameof(dt));
+        _position += distance;
         var loop = _loopOverride ?? Clip.Loop;
         var wrapped = loop && _position >= Clip.EndFrame + 1;
         var completed = !loop && _position >= Clip.EndFrame;
@@ -283,9 +327,13 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
         else if (_position >= Clip.EndFrame)
         {
             _position = Clip.EndFrame;
-            IsPlaying = false;
         }
+        var destination = _position;
+        if (!EmitMarkers(clip.EventsCrossed(previous, distance, loop, layer => IsLayerEnabled(layer.Name, layer.Disabled)), true)) return;
+        if (Pause || !IsPlaying || _preview || !_prepared || !Initialized || !ReferenceEquals(clip, Clip)) return;
+        _position = destination;
         ApplyFrame();
+        if (completed) IsPlaying = false;
         if (wrapped) Emit(OnAnimationLoop);
         else if (completed) Emit(OnAnimationComplete);
     }

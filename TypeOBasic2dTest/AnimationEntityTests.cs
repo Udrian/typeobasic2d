@@ -17,6 +17,100 @@ namespace TypeOBasic2dTest;
 
 public class AnimationEntityTests
 {
+    [Fact]
+    public void InstanceTimelineSignals_AreIndependentAndWorkInRootAndChildPreview()
+    {
+        Run(scene =>
+        {
+            var root = scene.Entities.Create<AnimationEntity>("root");
+            var parent = scene.Entities.Create<PoseEntity>("parent");
+            var child = parent.Entities.Create<AnimationEntity>("child");
+            root.Clip = new AnimationClip { EndFrame = 9, FramesPerSecond = 10, Layers = new()
+            {
+                new() { Events = new() { new() { Name = "Footstep", Frame = 2 } } }
+            } };
+            var first = root.Events.GetOrCreateLocalSignal<TypeOEvent>("Footstep");
+            var second = child.Events.GetOrCreateLocalSignal<TypeOEvent>("Footstep");
+            var rootCount = 0;
+            var childCount = 0;
+            using var rootSubscription = first.Subscribe(_ => rootCount++);
+            using var childSubscription = second.Subscribe(_ => childCount++);
+            root.Update(0.3);
+            Assert.Equal(1, rootCount);
+            Assert.Equal(0, childCount);
+            root.SetPreviewFrame(3);
+            root.EmitPreviewEvents(new[] { "Footstep" });
+            Assert.Equal(2, rootCount);
+            Assert.Equal(0, childCount);
+            child.SetPreviewFrame(3);
+            child.EmitPreviewEvents(new[] { "Footstep" });
+            Assert.Equal(2, rootCount);
+            Assert.Equal(1, childCount);
+            Assert.Same(first, root.Events.GetOrCreateLocalSignal<TypeOEvent>("Footstep"));
+            Assert.Throws<InvalidOperationException>(() =>
+                root.Events.GetOrCreateLocalSignal<AnimationFrameEvent>("Footstep"));
+        });
+    }
+
+    public sealed class AnimationWithMarkers : AnimationEntity
+    {
+        [TypeOEvent]
+        public EventSignal<TypeOEvent> Footstep { get; private set; }
+        [TypeOEvent]
+        public EventSignal<TypeOEvent> Other { get; private set; }
+    }
+
+    [Fact]
+    public void Markers_EmitOnStartCrossingsLoopsAndSelectedLayers()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationWithMarkers>("animation");
+            animation.Clip = new AnimationClip { EndFrame = 4, FramesPerSecond = 10, Loop = true,
+                Layers = new()
+                {
+                    new() { Name = "Default", Events = new() { new() { Name = "Footstep", Frame = 0 },
+                        new() { Name = "Footstep", Frame = 3 } } },
+                    new() { Name = "Alternate", Disabled = true, Events = new() { new() { Name = "Other", Frame = 2 } } }
+                } };
+            var emitted = new List<string>();
+            using var first = animation.Footstep.Subscribe(_ => emitted.Add("Footstep"));
+            using var second = animation.Other.Subscribe(_ => emitted.Add("Other"));
+            animation.Update(1.0);
+            Assert.Equal(new[] { "Footstep", "Footstep", "Footstep", "Footstep", "Footstep" }, emitted);
+            emitted.Clear();
+            animation.PlayAnimation(new PlayAnimationEvent { Layers = new() { "Alternate" }, StartFrame = 1, Loop = false });
+            animation.Update(0.1);
+            Assert.Equal(new[] { "Other" }, emitted);
+        });
+    }
+
+    [Fact]
+    public void MarkerCallback_SeekingStopsThePreviousTraversal()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationWithMarkers>("animation");
+            animation.Clip = new AnimationClip { EndFrame = 9, FramesPerSecond = 10,
+                Layers = new() { new() { Events = new()
+                {
+                    new() { Name = "Footstep", Frame = 2 }, new() { Name = "Other", Frame = 3 }
+                } } } };
+            var emitted = new List<string>();
+            using var first = animation.Footstep.Subscribe(_ =>
+            {
+                Assert.Equal(2, animation.CurrentFrame);
+                emitted.Add("Footstep");
+                animation.Seek(1);
+            });
+            using var second = animation.Other.Subscribe(_ => emitted.Add("Other"));
+            animation.Update(0.5);
+            Assert.Equal(new[] { "Footstep" }, emitted);
+            Assert.Equal(1, animation.CurrentFrame);
+            Assert.True(animation.IsPlaying);
+        });
+    }
+
     public sealed class AnimationGame : Game
     {
         public Action<AnimationScene> Verify { get; set; }
