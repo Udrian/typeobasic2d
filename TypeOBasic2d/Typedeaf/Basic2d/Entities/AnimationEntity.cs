@@ -3,10 +3,12 @@ using System.Text.Json;
 using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
 using TypeOEngine.Typedeaf.Core.Interfaces;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Engine.Events;
 
 namespace TypeOEngine.Typedeaf.TypeOBasic2d.Entities;
 
@@ -15,7 +17,7 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
 {
     private sealed record Pose(int Frame, bool Interpolate, object Value);
     private sealed record Track(TypeOObject Target, PropertyInfo Property, Pose[] Poses);
-    private sealed record Layer(bool Disabled, bool Blend, double Weight, Track[] Tracks);
+    private sealed record Layer(string Name, bool Disabled, bool Blend, double Weight, Track[] Tracks);
     [TypeOInject]
     private Context AnimationContext { get; set; }
     private AnimationClip _clip = new();
@@ -25,6 +27,10 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
     private bool _preview;
     private bool _prepared;
     private bool _started;
+    private bool _pause;
+    private bool _startPending;
+    private HashSet<string> _includedLayers;
+    private bool? _loopOverride;
     private readonly Dictionary<(Type Type, string Path), Content> _content = new();
 
     /// <summary>Gets or sets the saved animation; null resets it to an empty clip. Call PrepareAnimation after assigning it and creating children.</summary>
@@ -37,6 +43,8 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
             value ??= new AnimationClip();
             value.Validate();
             _clip = value.Copy();
+            _includedLayers = null;
+            _loopOverride = null;
             _position = Math.Min(_position, _clip.EndFrame);
             _prepared = false;
             TryPrepareAnimation();
@@ -47,17 +55,46 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
     [TypeOProperty("Start animation playback automatically.", true, Group = "Animation")]
     public bool AutoPlay { get; set; } = true;
     /// <summary>Gets or sets whether runtime updates are paused.</summary>
-    public bool Pause { get; set; }
+    public bool Pause
+    {
+        get => _pause;
+        set
+        {
+            if (_pause == value) return;
+            _pause = value;
+            if (IsPlaying) Emit(value ? OnAnimationPause : OnAnimationResume);
+        }
+    }
     /// <summary>Gets whether the animation is playing.</summary>
     public bool IsPlaying { get; private set; }
     /// <summary>Gets the current whole-frame position.</summary>
     public int CurrentFrame => (int)_position;
+
+    /// <summary>Emitted after playback starts; automatic playback notifies on its first runtime update.</summary>
+    [TypeOEvent]
+    public EventSignal<AnimationFrameEvent> OnAnimationStart { get; private set; }
+    /// <summary>Emitted when Stop ends active playback, retaining the current frame.</summary>
+    [TypeOEvent]
+    public EventSignal<AnimationFrameEvent> OnAnimationStop { get; private set; }
+    /// <summary>Emitted when active playback is paused through the existing Pause property or input.</summary>
+    [TypeOEvent]
+    public EventSignal<AnimationFrameEvent> OnAnimationPause { get; private set; }
+    /// <summary>Emitted when paused playback is unpaused.</summary>
+    [TypeOEvent]
+    public EventSignal<AnimationFrameEvent> OnAnimationResume { get; private set; }
+    /// <summary>Emitted after a runtime update wraps playback, reporting the resulting frame.</summary>
+    [TypeOEvent]
+    public EventSignal<AnimationFrameEvent> OnAnimationLoop { get; private set; }
+    /// <summary>Emitted when non-looping playback reaches its final frame, rather than when explicitly stopped.</summary>
+    [TypeOEvent]
+    public EventSignal<AnimationFrameEvent> OnAnimationComplete { get; private set; }
 
     /// <inheritdoc/>
     protected override void Initialize()
     {
         base.Initialize();
         IsPlaying = AutoPlay;
+        _startPending = IsPlaying;
     }
 
     /// <inheritdoc/>
@@ -70,6 +107,9 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
         _layers = Array.Empty<Layer>();
         _prepared = false;
         IsPlaying = false;
+        _startPending = false;
+        _includedLayers = null;
+        _loopOverride = null;
         base.Cleanup();
     }
 
@@ -118,7 +158,7 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
                     tracks.Add(new Track(child, property, poses.ToArray()));
                 }
             }
-            layers.Add(new Layer(layer.Disabled, layer.Blend, layer.Weight, tracks.ToArray()));
+            layers.Add(new Layer(layer.Name, layer.Disabled, layer.Blend, layer.Weight, tracks.ToArray()));
         }
         foreach (var entry in _baseValues.Where(entry => !baseValues.ContainsKey(entry.Key)))
             if (entry.Key.Target.Initialized) entry.Key.Property.SetValue(entry.Key.Target, entry.Value);
@@ -128,6 +168,7 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
         if (!_started)
         {
             IsPlaying = AutoPlay;
+            _startPending = IsPlaying;
             _started = true;
         }
         ApplyFrame();
@@ -140,6 +181,14 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
         ApplyFrame();
     }
 
+    /// <summary>Graph input that seeks without starting or stopping playback; out-of-range frames are clamped.</summary>
+    [TypeOEventHandler("Seek")]
+    public void SeekAnimation(AnimationFrameEvent evt)
+    {
+        ArgumentNullException.ThrowIfNull(evt);
+        Seek(evt.Frame);
+    }
+
     /// <summary>Places the animation under editor time control, or releases it without changing runtime settings.</summary>
     public void SetPreviewFrame(int? frame)
     {
@@ -149,6 +198,7 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
             if (!_prepared) PrepareAnimation();
             Seek(frame.Value);
         }
+        else ApplyFrame();
     }
 
     /// <inheritdoc/>
@@ -162,26 +212,82 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
     /// <summary>Starts playback, restarting at zero if at the end.</summary>
     public void Play()
     {
-        if (CurrentFrame == Clip.EndFrame) Seek(0);
+        var start = !IsPlaying || _startPending;
+        if (CurrentFrame == Clip.EndFrame)
+        {
+            _position = 0;
+            start = true;
+        }
+        if (start) StartPlayback();
+    }
+
+    /// <summary>Graph input that starts a new playback without modifying the saved clip.</summary>
+    [TypeOEventHandler("Play")]
+    public void PlayAnimation(PlayAnimationEvent evt)
+    {
+        ArgumentNullException.ThrowIfNull(evt);
+        ArgumentNullException.ThrowIfNull(evt.Layers);
+        if (evt.StartFrame < 0 || evt.StartFrame > Clip.EndFrame)
+            throw new ArgumentOutOfRangeException(nameof(evt), $"Start frame must be from 0 to {Clip.EndFrame}.");
+        var included = evt.Layers.Count == 0 ? null : new HashSet<string>(evt.Layers, StringComparer.Ordinal);
+        if (included != null && included.Any(name => string.IsNullOrWhiteSpace(name)
+            || !Clip.Layers.Any(layer => layer.Name == name)))
+            throw new ArgumentException("Every selected animation layer must match a saved layer name.", nameof(evt));
+        _includedLayers = included;
+        _loopOverride = evt.Loop;
+        _position = evt.StartFrame;
+        StartPlayback();
+    }
+
+    private void StartPlayback()
+    {
+        _started = true;
         IsPlaying = true;
+        _startPending = !_prepared;
+        ApplyFrame();
+        if (!_startPending) Emit(OnAnimationStart);
     }
 
     /// <summary>Stops playback without resetting time.</summary>
-    public void Stop() => IsPlaying = false;
+    [TypeOEventHandler]
+    public void Stop()
+    {
+        _started = true;
+        if (!IsPlaying) return;
+        IsPlaying = false;
+        _startPending = false;
+        Emit(OnAnimationStop);
+    }
+
+    private void Emit(EventSignal<AnimationFrameEvent> signal)
+    {
+        if (Initialized && !_preview) signal.Emit(new AnimationFrameEvent { Frame = CurrentFrame });
+    }
 
     /// <inheritdoc/>
     public virtual void Update(double dt)
     {
         if (!double.IsFinite(dt) || dt < 0) throw new ArgumentOutOfRangeException(nameof(dt));
         if (Pause || !IsPlaying || _preview || !_prepared) return;
+        if (_startPending)
+        {
+            _startPending = false;
+            Emit(OnAnimationStart);
+            if (Pause || !IsPlaying || _preview || !_prepared || !Initialized) return;
+        }
         _position += dt * Clip.FramesPerSecond;
-        if (Clip.Loop) _position %= Clip.EndFrame + 1;
+        var loop = _loopOverride ?? Clip.Loop;
+        var wrapped = loop && _position >= Clip.EndFrame + 1;
+        var completed = !loop && _position >= Clip.EndFrame;
+        if (loop) _position %= Clip.EndFrame + 1;
         else if (_position >= Clip.EndFrame)
         {
             _position = Clip.EndFrame;
             IsPlaying = false;
         }
         ApplyFrame();
+        if (wrapped) Emit(OnAnimationLoop);
+        else if (completed) Emit(OnAnimationComplete);
     }
 
     private void RestoreBaseValues()
@@ -198,7 +304,7 @@ public class AnimationEntity : Entity2d, IUpdatable, IAnimationPlayer
         var applied = new HashSet<(TypeOObject Target, PropertyInfo Property)>();
         foreach (var layer in _layers)
         {
-            if (layer.Disabled) continue;
+            if ((_preview || _includedLayers == null) ? layer.Disabled : !_includedLayers.Contains(layer.Name)) continue;
             foreach (var track in layer.Tracks)
             {
                 if (!track.Target.Initialized) continue;

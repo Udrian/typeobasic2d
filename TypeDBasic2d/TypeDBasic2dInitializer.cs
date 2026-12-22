@@ -18,6 +18,9 @@ using TypeDCore.Models.Data;
 using TypeDCore.Models.Interfaces;
 using TypeOEngine.Typedeaf.Core.Common;
 using TypeDBasic2d.Models;
+using TypeOEngine.Typedeaf.Core.Entities.Drawables;
+using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Engine.Events;
 
 namespace TypeDBasic2d
 {
@@ -113,6 +116,7 @@ namespace TypeDBasic2d
             HookModel.AddHook<ExtractPropertiesHook>(ExtractPolygonProperties);
             HookModel.AddHook<ViewerDoubleClickHook>(ViewerDoubleClicked);
             HookModel.AddHook<ComponentContextMenuHook>(ComponentContextMenuOpened);
+            HookModel.AddHook<EventGraphPayloadPropertyHook>(ConfigureAnimationPayload);
 
             // Content
             IconModel.AddDefaultIconsPath(Path.Combine(project.ProjectModuleEditorContentPath, "Assets", "Icons"));
@@ -150,7 +154,27 @@ namespace TypeDBasic2d
             HookModel.RemoveHook<ExtractPropertiesHook>(ExtractPolygonProperties);
             HookModel.RemoveHook<ViewerDoubleClickHook>(ViewerDoubleClicked);
             HookModel.RemoveHook<ComponentContextMenuHook>(ComponentContextMenuOpened);
+            HookModel.RemoveHook<EventGraphPayloadPropertyHook>(ConfigureAnimationPayload);
             ClearDebugDrawablesMap();
+        }
+
+        internal void ConfigureAnimationPayload(EventGraphPayloadPropertyHook hook)
+        {
+            if (!ReferenceEquals(hook.Project, Project) || hook.EventType != typeof(PlayAnimationEvent)
+                || hook.Property.Name != nameof(PlayAnimationEvent.Layers)
+                || hook.Target?.HasInterface(typeof(IAnimationPlayer)) != true)
+                return;
+            var property = hook.Target.Properties.FirstOrDefault(property => property.Name == nameof(AnimationEntity.Clip))
+                ?? throw new InvalidOperationException("The selected AnimationEntity has no Clip property. Rebuild its component properties.");
+            var clip = property.Value switch
+            {
+                AnimationClip saved => saved,
+                null => new AnimationClip(),
+                _ => throw new InvalidOperationException("The animation Clip property has an unsupported value type.")
+            };
+            var names = clip.Layers.Select(layer => layer.Name).Where(name => !string.IsNullOrWhiteSpace(name))
+                .Distinct(StringComparer.Ordinal).ToArray();
+            hook.Property.DynamicOptions = _ => names;
         }
 
         internal void AddDebugDrawableComponent(TypeOObjectAddedToViewHook hook)

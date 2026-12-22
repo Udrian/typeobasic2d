@@ -42,3 +42,43 @@ The entity provides normal Entity2d transforms; its drawable children use the
 normal scene draw stack. Timeline layers control their visibility and order.
 Animation data is saved in **Clip** with undo/redo and generated runtime playback.
 See the [Timeline workflow](../typeocore/README.md#editor-timeline) for details.
+
+### Animation Graph events
+
+AnimationEntity exposes **Play**, **Stop**, and **Seek** inputs in the Graph panel,
+alongside the existing **Pause** and **Unpause** inputs.
+Connect **Global > GameStarted** (or another event) to **Play**, then click the
+diamond payload connector on that connection to configure its playback values.
+Edit the payload directly and press **Apply**. The popup uses the normal
+property editors; **Layers** offers searchable names from the receiving
+AnimationEntity's clip, including disabled layers. Select or autocomplete a name
+and press **+** (or Enter) to add it; use **X** to remove a selected layer.
+Duplicate selections are prevented. An empty selection uses the clip's saved
+enabled/disabled setup. Values are saved per connection
+and support undo/redo. **Reset to defaults** restores the payload defaults.
+Each trigger creates the graph-configured payload independently of the incoming
+event's values; connections without saved values use the payload defaults.
+
+**Play** accepts `PlayAnimationEvent` from
+`TypeOEngine.Typedeaf.TypeOBasic2d.Engine.Events`:
+
+- `Layers`: a string list of exact, case-sensitive layer names. Empty plays the
+  saved enabled/disabled setup. Otherwise only named layers play, including
+  layers disabled in the Timeline; matching duplicate names selects all of them.
+- `StartFrame`: the starting frame, default **0**, within the clip's frame range.
+- `Loop`: whether this playback loops, default **false**, independent of Clip.Loop.
+
+Playback overrides do not modify the saved clip. Invalid layer names or start
+frames reject the request without changing playback. Replacing the clip clears
+the overrides. The existing Pause state is respected until Unpause is received.
+Stop retains the current pose and frame. Seek accepts `AnimationFrameEvent.Frame`
+and clamps to the clip range without starting or stopping playback.
+
+Outputs are **OnAnimationStart**, **OnAnimationStop**, **OnAnimationPause**,
+**OnAnimationResume**, **OnAnimationLoop**, and **OnAnimationComplete**. All carry
+`AnimationFrameEvent`, with the current `Frame` and the animation as `Sender`.
+Stop fires for an explicit stop; Complete fires instead for natural non-looping
+completion. Loop fires once per update that wraps, reporting the resulting frame.
+Automatic playback emits Start on its first runtime update, after Graph
+subscriptions are connected. Timeline preview uses the saved layers and does not
+emit playback lifecycle events.

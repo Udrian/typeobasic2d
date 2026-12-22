@@ -4,22 +4,217 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using TypeD.Helpers;
 using TypeD.Models.Data;
+using TypeD.Models.Data.PropertyDefinitions;
 using TypeD.Models.Interfaces;
 using TypeD.ViewModel;
 using TypeDBasic2d.Code.Entity;
 using TypeDBasic2d.Components;
+using TypeDBasic2d;
 using TypeDCore.Components;
+using TypeDCore.Models.Data.Hooks;
 using TypeDCore.Models.Data.PropertyDefinitions;
 using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 using TypeOEngine.Typedeaf.Core.Entities.Interfaces;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Engine.Events;
 
 namespace TypeOBasic2dTest;
 
 [Collection("EditorStaticResources")]
 public class AnimationComponentTests
 {
+    [Fact]
+    public void PlayPayload_OffersTargetLayerNamesIncludingDisabledLayers()
+    {
+        var target = new Component { BaseInheritedComponent = Basic2dComponent.AnimationEntityComponent() };
+        target.Properties.Add(new Property
+        {
+            Name = "Clip", Type = typeof(AnimationClip),
+            Value = new AnimationClip
+            {
+                Layers = new()
+                {
+                    new() { Name = "Idle" }, new() { Name = "Run", Disabled = true },
+                    new() { Name = "Idle" }, new() { Name = "run" }, new() { Name = "" }
+                }
+            }
+        });
+        var initializer = new TypeDBasic2dInitializer();
+        var hook = new EventGraphPayloadPropertyHook
+        {
+            Target = target, EventType = typeof(PlayAnimationEvent),
+            Property = new Property { Name = "Layers", Type = typeof(List<string>), Value = new List<string>() }
+        };
+        initializer.ConfigureAnimationPayload(hook);
+        Assert.Equal(new[] { "Idle", "Run", "run" }, hook.Property.DynamicOptions(null));
+        hook.Property = new Property { Name = "StartFrame", Type = typeof(int) };
+        initializer.ConfigureAnimationPayload(hook);
+        Assert.Null(hook.Property.DynamicOptions);
+        hook.Property = new Property { Name = "Layers", Type = typeof(List<string>) };
+        hook.Target = new Component { BaseInheritedComponent = Basic2dComponent.Entity2dComponent() };
+        initializer.ConfigureAnimationPayload(hook);
+        Assert.Null(hook.Property.DynamicOptions);
+    }
+
+    [Fact]
+    public void AnimationGraph_DiscoversTypedPortsAndGeneratesWorkingPlaybackConnections()
+    {
+        var root = new Component
+        {
+            Namespace = "Game", ClassName = "AnimationGraphOwner",
+            BaseInheritedComponent = Basic2dComponent.Entity2dComponent(), Template = new Entity2dComponentTemplate()
+        };
+        var child = new Component
+        {
+            Namespace = typeof(AnimationEntity).Namespace, ClassName = nameof(AnimationEntity),
+            BaseInheritedComponent = Basic2dComponent.AnimationEntityComponent(), Template = new AnimationEntityComponentTemplate()
+        };
+        child.Properties.Add(new Property { Name = "ID", Type = typeof(string), Value = "animation", ReadOnly = true });
+        child.Properties.Add(new Property
+        {
+            Name = "Clip", Type = typeof(AnimationClip),
+            Value = new AnimationClip { EndFrame = 5, FramesPerSecond = 10, Loop = true }
+        });
+        root.Children.Add(child);
+        foreach (var (name, payload) in new[]
+        {
+            ("Play", typeof(PlayAnimationEvent)), ("Stop", typeof(TypeOEvent)),
+            ("Seek", typeof(AnimationFrameEvent)), ("Pause", typeof(TypeOEvent)), ("Unpause", typeof(TypeOEvent))
+        })
+        {
+            root.EventGraph.Emitters.Add(new EventGraphPort { Name = "Request" + name, EventType = payload.FullName });
+            root.EventGraph.Connections.Add(new EventConnection
+            {
+                Source = EventGraph.SelfKey, Signal = "Request" + name, EventType = payload.FullName,
+                Target = "animation", Input = name,
+                PayloadValues = name == "Play" ? new() { ["StartFrame"] = JsonSerializer.SerializeToElement(2) }
+                    : name == "Seek" ? new() { ["Frame"] = JsonSerializer.SerializeToElement(4) } : null
+            });
+        }
+        foreach (var (signal, values) in new (string, Dictionary<string, JsonElement>)[]
+        {
+            ("RequestRestart", null),
+            ("RequestLoop", new()
+            {
+                ["StartFrame"] = JsonSerializer.SerializeToElement(4),
+                ["Loop"] = JsonSerializer.SerializeToElement(true)
+            })
+        })
+        {
+            root.EventGraph.Emitters.Add(new EventGraphPort { Name = signal, EventType = typeof(PlayAnimationEvent).FullName });
+            root.EventGraph.Connections.Add(new EventConnection
+            {
+                Source = EventGraph.SelfKey, Signal = signal, EventType = typeof(PlayAnimationEvent).FullName,
+                Target = "animation", Input = "Play", PayloadValues = values
+            });
+        }
+        var outputs = new[] { "Start", "Stop", "Pause", "Resume", "Loop", "Complete" };
+        foreach (var name in outputs)
+            root.EventGraph.Connections.Add(new EventConnection
+            {
+                Source = "animation", Signal = "OnAnimation" + name,
+                EventType = typeof(AnimationFrameEvent).FullName, Handler = "Record" + name
+            });
+        root.EventGraph.Connections.Add(new EventConnection
+        {
+            Source = EventGraph.GlobalKey, Signal = "GameStarted", EventType = typeof(GameStartedEvent).FullName,
+            Target = "animation", Input = "Play", PayloadValues = new()
+            {
+                ["Layers"] = JsonSerializer.SerializeToElement(new[] { "Selected" }),
+                ["StartFrame"] = JsonSerializer.SerializeToElement(3),
+                ["Loop"] = JsonSerializer.SerializeToElement(true)
+            }
+        });
+        var definition = new AnimationClipPropertyDefinition();
+        var definitions = new IPropertyDefinition[]
+        {
+            definition, new StringListPropertyDefinition(), new Int32PropertyDefinition(), new BooleanPropertyDefinition()
+        }.ToDictionary(item => item.Type);
+        var properties = Proxy<IPropertyModel>((method, args) =>
+            method.Name == nameof(IPropertyModel.Get) && definitions.TryGetValue((Type)args[0], out var found) ? found : null);
+        var resources = Proxy<IResourceModel>((method, _) =>
+            method.GetGenericArguments()[0] == typeof(IPropertyModel) ? properties : null);
+        var previous = ViewModelBase.ResourceModel;
+        typeof(ViewModelBase).GetProperty(nameof(ViewModelBase.ResourceModel)).SetValue(null, resources);
+        try
+        {
+            var (source, generated) = new TestParentCode(root).GenerateForTest();
+            var handlers = "namespace Game { public partial class AnimationGraphOwner { " +
+                "public System.Collections.Generic.List<string> Notifications = new(); " +
+                string.Join(" ", outputs.Select(name =>
+                    $"partial void Record{name}(global::{typeof(AnimationFrameEvent).FullName} e) => Notifications.Add(\"{name}:\" + e.Frame);")) +
+                " } }";
+            var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+                .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path))
+                .Append(MetadataReference.CreateFromFile(typeof(AnimationClip).Assembly.Location))
+                .Append(MetadataReference.CreateFromFile(typeof(AnimationEntity).Assembly.Location));
+            var compilation = CSharpCompilation.Create("AnimationGraphCompatibility",
+                new[] { source, generated, handlers }.Select(text => CSharpSyntaxTree.ParseText(text)), references,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            using var output = new MemoryStream();
+            var result = compilation.Emit(output);
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+            var generatedType = Assembly.Load(output.ToArray()).GetType(root.FullName, throwOnError: true);
+            var engine = Assert.IsType<TypeO>(TypeO.Create<AnimationEntityTests.AnimationGame>("animation-graph"));
+            ((AnimationEntityTests.AnimationGame)engine.Context.Game).Verify = scene =>
+            {
+                var owner = Assert.IsAssignableFrom<Entity2d>(scene.Entities.Create(generatedType, "owner"));
+                owner.Entities.Update(0);
+                var animation = Assert.Single(owner.Entities.List<AnimationEntity>());
+                animation.Update(0);
+                var notifications = Assert.IsType<List<string>>(generatedType.GetField("Notifications").GetValue(owner));
+                Assert.Equal(new[] { "Start:0" }, notifications);
+                notifications.Clear();
+                owner.Events.GetSignal<PlayAnimationEvent>("RequestPlay").Emit(new PlayAnimationEvent { StartFrame = 4, Loop = true });
+                owner.Events.GetSignal<TypeOEvent>("RequestPause").Emit(new TypeOEvent());
+                animation.Update(1);
+                Assert.Equal(2, animation.CurrentFrame);
+                owner.Events.GetSignal<TypeOEvent>("RequestUnpause").Emit(new TypeOEvent());
+                owner.Events.GetSignal<AnimationFrameEvent>("RequestSeek").Emit(new AnimationFrameEvent { Frame = 1 });
+                owner.Events.GetSignal<TypeOEvent>("RequestStop").Emit(new TypeOEvent());
+                owner.Events.GetSignal<PlayAnimationEvent>("RequestRestart").Emit(new PlayAnimationEvent { StartFrame = 4, Loop = true });
+                animation.Update(1);
+                owner.Events.GetSignal<PlayAnimationEvent>("RequestLoop").Emit(new PlayAnimationEvent());
+                animation.Update(0.3);
+                Assert.Equal(new[]
+                {
+                    "Start:2", "Pause:2", "Resume:2", "Stop:4", "Start:0", "Complete:5", "Start:4", "Loop:1"
+                }, notifications);
+                var target = animation.Entities.Create<AnimationEntityTests.PoseEntity>("target");
+                AnimationLayer Layer(string name, bool disabled, int amount) => new()
+                {
+                    Name = name, Disabled = disabled,
+                    Targets = new() { new() { TargetId = "target", Properties = new() { "Amount" } } },
+                    Keyframes = new() { new() { TargetValues = new()
+                    {
+                        ["target"] = new() { ["Amount"] = JsonSerializer.SerializeToElement(amount) }
+                    } } }
+                };
+                animation.Clip = new AnimationClip
+                {
+                    EndFrame = 5, FramesPerSecond = 10,
+                    Layers = new() { Layer("Default", false, 10), Layer("Selected", true, 20) }
+                };
+                var saved = animation.Clip.ToJson();
+                Assert.Equal(10, target.Amount);
+                engine.Context.Game.GameStarted.Emit(new GameStartedEvent());
+                Assert.Equal(3, animation.CurrentFrame);
+                Assert.Equal(20, target.Amount);
+                animation.Update(0.4);
+                Assert.Equal(1, animation.CurrentFrame);
+                Assert.True(animation.IsPlaying);
+                Assert.Equal(saved, animation.Clip.ToJson());
+            };
+            engine.Start();
+        }
+        finally
+        {
+            typeof(ViewModelBase).GetProperty(nameof(ViewModelBase.ResourceModel)).SetValue(null, previous);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

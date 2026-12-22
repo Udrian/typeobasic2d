@@ -3,11 +3,13 @@ using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Events;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities.Drawables;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Engine.Events;
 
 namespace TypeOBasic2dTest;
 
@@ -105,6 +107,197 @@ public class AnimationEntityTests
         var typeO = Assert.IsType<TypeO>(TypeO.Create<AnimationGame>("animation-test"));
         ((AnimationGame)typeO.Context.Game).Verify = verify;
         typeO.Start();
+    }
+
+    [Fact]
+    public void PlayInput_OverridesLayersStartAndLoopWithoutChangingSavedSettingsOrPreview()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationEntity>("animation");
+            var target = animation.Entities.Create<PoseEntity>("target");
+            target.Amount = 3;
+            AnimationLayer Layer(string name, bool disabled, int amount) => new()
+            {
+                Name = name, Disabled = disabled,
+                Targets = new() { new() { TargetId = "target", Properties = new() { "Amount" } } },
+                Keyframes = new() { new() { TargetValues = new()
+                {
+                    ["target"] = new() { ["Amount"] = JsonSerializer.SerializeToElement(amount) }
+                } } }
+            };
+            animation.Clip = new AnimationClip
+            {
+                EndFrame = 9, FramesPerSecond = 10, Loop = true,
+                Layers = new() { Layer("Default", false, 10), Layer("Alternate", true, 20) }
+            };
+            var saved = animation.Clip.ToJson();
+            var request = new PlayAnimationEvent { Layers = new() { "Alternate" }, StartFrame = 4, Loop = true };
+            animation.Events.HandleInput("Play", request);
+            Assert.Equal(4, animation.CurrentFrame);
+            Assert.Equal(20, target.Amount);
+            request.Layers.Clear();
+            animation.Update(0.8);
+            Assert.Equal(2, animation.CurrentFrame);
+            Assert.Equal(20, target.Amount);
+            animation.SetPreviewFrame(5);
+            Assert.Equal(10, target.Amount);
+            animation.SetPreviewFrame(null);
+            Assert.Equal(20, target.Amount);
+            animation.Events.HandleInput("Play", new PlayAnimationEvent());
+            Assert.Equal(0, animation.CurrentFrame);
+            Assert.Equal(10, target.Amount);
+            animation.Update(2);
+            Assert.False(animation.IsPlaying);
+            Assert.Equal(9, animation.CurrentFrame);
+            Assert.Equal(saved, animation.Clip.ToJson());
+            animation.Events.HandleInput("Play", new PlayAnimationEvent { Layers = new() { "Default", "Alternate" } });
+            Assert.Equal(20, target.Amount);
+        });
+    }
+
+    [Fact]
+    public void PlaybackInputs_EmitLifecycleEventsAndRetainTimeWhenPausedOrStopped()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationEntity>("animation");
+            animation.AutoPlay = false;
+            animation.Clip = new AnimationClip { EndFrame = 9, FramesPerSecond = 10 };
+            var events = new List<(string Name, int Frame)>();
+            foreach (var name in new[] { "Start", "Stop", "Pause", "Resume", "Loop", "Complete" })
+                animation.Events.GetSignal<AnimationFrameEvent>("OnAnimation" + name).Subscribe(evt =>
+                {
+                    Assert.Same(animation, evt.Sender);
+                    events.Add((name, evt.Frame));
+                });
+            animation.Events.HandleInput("Play", new PlayAnimationEvent { StartFrame = 2 });
+            animation.Events.HandleInput("Pause", new TypeOEvent());
+            animation.Events.HandleInput("Pause", new TypeOEvent());
+            animation.Update(1);
+            Assert.Equal(2, animation.CurrentFrame);
+            animation.Events.HandleInput("Unpause", new TypeOEvent());
+            animation.Update(0.1);
+            Assert.Equal(3, animation.CurrentFrame);
+            animation.Events.HandleInput("Seek", new AnimationFrameEvent { Frame = 6 });
+            animation.Events.HandleInput("Stop", new TypeOEvent());
+            animation.Events.HandleInput("Stop", new TypeOEvent());
+            animation.Update(1);
+            Assert.Equal(6, animation.CurrentFrame);
+            animation.Events.HandleInput("Seek", new AnimationFrameEvent { Frame = 7 });
+            Assert.False(animation.IsPlaying);
+            animation.Play();
+            animation.Update(1);
+            animation.Update(1);
+            Assert.Equal(new[]
+            {
+                ("Start", 2), ("Pause", 2), ("Resume", 2), ("Stop", 6), ("Start", 7), ("Complete", 9)
+            }, events);
+            animation.Events.HandleInput("Play", new PlayAnimationEvent { StartFrame = 8, Loop = true });
+            animation.Update(0.3);
+            Assert.Equal(("Loop", 1), events.Last());
+            Assert.True(animation.IsPlaying);
+        });
+    }
+
+    [Fact]
+    public void AutomaticStart_IsObservedAfterWiringAndPreviewDoesNotEmitPlaybackEvents()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationEntity>("animation");
+            animation.Clip = new AnimationClip { EndFrame = 3, FramesPerSecond = 10 };
+            var starts = 0;
+            var completes = 0;
+            var pauses = 0;
+            animation.OnAnimationStart.Subscribe(_ => starts++);
+            animation.OnAnimationComplete.Subscribe(_ => completes++);
+            animation.OnAnimationPause.Subscribe(_ => pauses++);
+            animation.PrepareAnimation();
+            animation.SetPreviewFrame(2);
+            animation.Pause = true;
+            animation.Pause = false;
+            animation.Update(1);
+            Assert.Equal(0, starts);
+            Assert.Equal(0, pauses);
+            animation.SetPreviewFrame(null);
+            animation.Update(0);
+            Assert.Equal(1, starts);
+            animation.PrepareAnimation();
+            animation.Update(1);
+            animation.Update(1);
+            Assert.Equal(1, starts);
+            Assert.Equal(1, completes);
+        });
+    }
+
+    [Fact]
+    public void InvalidPlayRequests_DoNotChangeActivePlayback()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationEntity>("animation");
+            animation.Clip = new AnimationClip { EndFrame = 9, FramesPerSecond = 10, Loop = true };
+            animation.Events.HandleInput("Play", new PlayAnimationEvent { StartFrame = 4, Loop = true });
+            var starts = 0;
+            animation.OnAnimationStart.Subscribe(_ => starts++);
+            foreach (var request in new[]
+            {
+                new PlayAnimationEvent { StartFrame = -1 },
+                new PlayAnimationEvent { StartFrame = 10 },
+                new PlayAnimationEvent { Layers = new() { "missing" } },
+                new PlayAnimationEvent { Layers = null }
+            })
+                Assert.ThrowsAny<ArgumentException>(() => animation.Events.HandleInput("Play", request));
+            Assert.Equal(4, animation.CurrentFrame);
+            Assert.Equal(0, starts);
+            animation.Update(0.8);
+            Assert.Equal(2, animation.CurrentFrame);
+            Assert.True(animation.IsPlaying);
+        });
+    }
+
+    [Fact]
+    public void StartSubscriber_CanStopPlaybackWithoutTimeAdvancingOrCompleting()
+    {
+        Run(scene =>
+        {
+            var animation = scene.Entities.Create<AnimationEntity>("animation");
+            animation.Clip = new AnimationClip { EndFrame = 3 };
+            var stops = 0;
+            var completes = 0;
+            animation.OnAnimationStart.Subscribe(_ => animation.Events.HandleInput("Stop", new TypeOEvent()));
+            animation.OnAnimationStop.Subscribe(_ => stops++);
+            animation.OnAnimationComplete.Subscribe(_ => completes++);
+            animation.Update(1);
+            Assert.False(animation.IsPlaying);
+            Assert.Equal(0, animation.CurrentFrame);
+            Assert.Equal(1, stops);
+            Assert.Equal(0, completes);
+        });
+    }
+
+    [Fact]
+    public void PlaybackInputs_BeforePreparationAreNotOverriddenByAutoPlay()
+    {
+        Run(scene =>
+        {
+            var stopped = scene.Entities.Create<AnimationEntity>("stopped");
+            stopped.Events.HandleInput("Stop", new TypeOEvent());
+            stopped.PrepareAnimation();
+            Assert.False(stopped.IsPlaying);
+            var started = scene.Entities.Create<AnimationEntity>("started");
+            started.AutoPlay = false;
+            var starts = 0;
+            started.OnAnimationStart.Subscribe(_ => starts++);
+            started.Events.HandleInput("Play", new PlayAnimationEvent { StartFrame = 2 });
+            started.PrepareAnimation();
+            Assert.True(started.IsPlaying);
+            Assert.Equal(0, starts);
+            started.Update(0);
+            Assert.Equal(2, started.CurrentFrame);
+            Assert.Equal(1, starts);
+        });
     }
 
     [Fact]
