@@ -14,6 +14,7 @@ namespace TypeDBasic2d.Models;
 internal sealed class AsepriteImportRecord
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string StorageName { get; set; }
     public string Prefix { get; set; }
     public string Namespace { get; set; }
     public bool Layers { get; set; }
@@ -50,7 +51,8 @@ internal static class AsepriteImport
     {
         if (!Guid.TryParseExact(record.Id, "N", out _))
             throw new InvalidDataException("Invalid Aseprite import identifier.");
-        return Path.Combine(RecordDirectory(project), record.Id + ".json");
+        ValidateStorageName(record);
+        return Path.Combine(RecordDirectory(project), (record.StorageName ?? record.Id) + ".json");
     }
 
     internal static AsepriteImportRecord ReadRecord(string path)
@@ -62,7 +64,15 @@ internal static class AsepriteImport
                 || string.IsNullOrEmpty(entry.Component) || string.IsNullOrEmpty(entry.ChildId) || string.IsNullOrEmpty(entry.Layer))
             || record.Entries.Select(entry => entry.Tag).Distinct(StringComparer.Ordinal).Count() != record.Entries.Count)
             throw new InvalidDataException($"Invalid Aseprite import record: {path}");
+        ValidateStorageName(record);
         return record;
+    }
+
+    private static void ValidateStorageName(AsepriteImportRecord record)
+    {
+        if (record.StorageName != null && (string.IsNullOrWhiteSpace(record.StorageName)
+            || CSharpIdentifier.Sanitize(record.StorageName) != record.StorageName))
+            throw new InvalidDataException("Invalid Aseprite import storage name.");
     }
 
     internal static AsepriteImportPlan Prepare(Project project, IResourceModel resources, AsepriteSheet sheet,
@@ -208,13 +218,32 @@ internal static class AsepriteImport
         var components = resources.Get<IComponentModel>();
         var projectModel = resources.Get<IProjectModel>();
         var hooks = resources.Get<IHookModel>();
-        var texture = Path.Combine("Aseprite", plan.Record.Id, Guid.NewGuid().ToString("N") + ".png");
-        var texturePath = Path.Combine(project.ProjectContentPath, texture);
+        var previousRecordPath = RecordPath(project, plan.Record);
+        using var sourceJson = File.OpenRead(plan.Record.JsonPath);
+        string texture;
         using (var bitmap = new Avalonia.Media.Imaging.Bitmap(imagePath))
         {
             if (bitmap.PixelSize != sheet.ImageSize)
                 throw new InvalidDataException($"The image is {bitmap.PixelSize}; JSON declares {sheet.ImageSize}.");
-            Directory.CreateDirectory(Path.GetDirectoryName(texturePath));
+            if (plan.Record.StorageName == null)
+            {
+                var name = plan.Record.Namespace.Replace('.', '_') + "_" + plan.Record.Prefix;
+                var candidate = name;
+                for (var suffix = 2; Path.Exists(Path.Combine(RecordDirectory(project), candidate + ".json"))
+                    || Path.Exists(Path.Combine(project.ProjectContentPath, "Aseprite", candidate)); suffix++)
+                    candidate = name + "_" + suffix;
+                plan.Record.StorageName = candidate;
+            }
+            var directory = Path.Combine(project.ProjectContentPath, "Aseprite", plan.Record.StorageName);
+            Directory.CreateDirectory(directory);
+            var fileName = plan.Record.StorageName;
+            for (var suffix = 2; Path.Exists(Path.Combine(directory, fileName + ".png"))
+                || Path.Exists(Path.Combine(directory, fileName + ".json")); suffix++)
+                fileName = plan.Record.StorageName + "_" + suffix;
+            texture = Path.Combine("Aseprite", plan.Record.StorageName, fileName + ".png");
+            var texturePath = Path.Combine(project.ProjectContentPath, texture);
+            using (var output = new FileStream(Path.Combine(directory, fileName + ".json"), FileMode.CreateNew, FileAccess.Write))
+                sourceJson.CopyTo(output);
             sheet.SaveTexture(bitmap, texturePath);
         }
         foreach (var item in plan.Components)
@@ -251,6 +280,8 @@ internal static class AsepriteImport
         var temporary = recordPath + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(plan.Record, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(temporary, recordPath, overwrite: true);
+        if (previousRecordPath != recordPath && File.Exists(previousRecordPath))
+            File.Delete(previousRecordPath);
         projectModel.BuildComponentTree(project);
     }
 

@@ -190,7 +190,8 @@ internal sealed class AsepriteImportDialog : Window
                 _options.JsonPath = Path.GetFullPath(_json.Text);
                 _options.ImagePath = info.FullName;
                 var plan = AsepriteImport.Prepare(_project, _resources, _sheet, _options, _resolveOpen);
-                _review.Text = plan.Summary + "\n\nImport saves the project. Original files are not changed. Previous generated images are retained for existing references.";
+                _review.Text = plan.Summary + "\n\nImport saves the project and copies the original JSON beside the normalized PNG in content. " +
+                    "Original files are not changed. Previous imported JSON and images are retained for existing references.";
                 _fields.IsVisible = false;
                 _back.IsVisible = true;
                 _next.Content = "Import and save";

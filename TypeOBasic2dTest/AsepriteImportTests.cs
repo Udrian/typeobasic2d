@@ -138,7 +138,10 @@ public class AsepriteImportTests
         {
             using var harness = new ImportHarness();
             var sheet = AsepriteSheet.Parse(Example());
-            var options = new AsepriteImportRecord { Prefix = "Donut", Namespace = "Game.Animations", Layers = layers };
+            var options = new AsepriteImportRecord
+            {
+                Prefix = "Donut", Namespace = "Game.Animations", Layers = layers, JsonPath = harness.Json
+            };
             var plan = AsepriteImport.Prepare(harness.Project, harness.Resources, sheet, options, _ => null);
             Assert.Equal(layers ? 1 : 3, plan.Components.Count);
             Assert.Equal(layers ? new[] { 1, 5, 3 } : new[] { 1, 6, 3 }, layers
@@ -146,7 +149,14 @@ public class AsepriteImportTests
                 : plan.Components.Select(component => component.Clip.EndFrame));
             Assert.Equal(layers ? new[] { false, true, true } : new[] { false, false, false },
                 plan.Components.SelectMany(component => component.Clip.Layers).Select(layer => layer.Disabled));
+            var originalJson = File.ReadAllBytes(harness.Json);
             await AsepriteImport.Commit(harness.Project, harness.Resources, sheet, plan, harness.Image);
+            Assert.Equal(originalJson, File.ReadAllBytes(harness.Json));
+            Assert.Equal("Game_Animations_Donut.json", Path.GetFileName(AsepriteImport.RecordPath(harness.Project, plan.Record)));
+            var firstTexture = Path.Combine("Aseprite", "Game_Animations_Donut", "Game_Animations_Donut.png");
+            Assert.True(File.Exists(Path.Combine(harness.Project.ProjectContentPath, firstTexture)));
+            var firstJson = Path.Combine(harness.Project.ProjectContentPath, Path.ChangeExtension(firstTexture, ".json"));
+            Assert.Equal(originalJson, File.ReadAllBytes(firstJson));
             var generatedFiles = Directory.EnumerateFiles(harness.Folder, "*.cs", SearchOption.AllDirectories);
             var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
                 .Split(Path.PathSeparator).Select(path => MetadataReference.CreateFromFile(path))
@@ -206,8 +216,10 @@ public class AsepriteImportTests
             originalClip.Loop = !originalClip.Loop;
             var userLoop = originalClip.Loop;
             var beforeTexture = sprite.Properties.Single(property => property.Name == "Texture").Value;
+            Assert.Equal(firstTexture, beforeTexture);
             var changed = JsonNode.Parse(Example(true));
             changed["frames"][0]["duration"] = 200;
+            File.WriteAllText(harness.Json, changed.ToJsonString());
             var updatedSheet = AsepriteSheet.Parse(changed.ToJsonString());
             var updated = AsepriteImport.Prepare(harness.Project, harness.Resources, updatedSheet, saved,
                 name => roots.SingleOrDefault(component => component.FullName == name));
@@ -223,6 +235,11 @@ public class AsepriteImportTests
             Assert.Contains(restoredClip.Layers, layer => layer.Name == "User layer");
             Assert.Equal(new[] { 0, 2 }, restoredClip.Layers[0].Keyframes.Select(key => key.Frame));
             Assert.NotEqual(beforeTexture, sprite.Properties.Single(property => property.Name == "Texture").Value);
+            Assert.Equal(Path.Combine("Aseprite", "Game_Animations_Donut", "Game_Animations_Donut_2.png"),
+                sprite.Properties.Single(property => property.Name == "Texture").Value);
+            Assert.Equal(File.ReadAllBytes(harness.Json), File.ReadAllBytes(Path.Combine(harness.Project.ProjectContentPath,
+                "Aseprite", "Game_Animations_Donut", "Game_Animations_Donut_2.json")));
+            Assert.Equal(originalJson, File.ReadAllBytes(firstJson));
             Assert.True(File.Exists(Path.Combine(harness.Project.ProjectContentPath, (string)beforeTexture)));
             Assert.Contains("PrepareAnimation();", File.ReadAllText(Path.Combine(harness.Project.ProjectComponentCodePath,
                 root.FullName.Replace('.', Path.DirectorySeparatorChar) + ".typed.cs")));
@@ -236,6 +253,7 @@ public class AsepriteImportTests
                 updatedSheet, recordAfter, name => name == current.FullName ? current : null));
             currentClip.Layers[0].Keyframes[0].Locked = false;
             changed["meta"]["frameTags"][2]["name"] = "New Idle";
+            File.WriteAllText(harness.Json, changed.ToJsonString());
             var changedTags = AsepriteSheet.Parse(changed.ToJsonString());
             var tagPlan = AsepriteImport.Prepare(harness.Project, harness.Resources, changedTags, recordAfter, _ => null);
             Assert.Equal(4, tagPlan.Record.Entries.Count);
@@ -249,6 +267,129 @@ public class AsepriteImportTests
             Assert.Contains(harness.Provider.Load(harness.Project, removedTag.Component).Children,
                 child => child.ID == removedTag.ChildId);
         }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ImportNames_DistinguishSeparateImportsAndDoNotOverwriteExistingPaths()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(TileDialogTestApp));
+        await session.Dispatch(async () =>
+        {
+            using var harness = new ImportHarness();
+            var sheet = AsepriteSheet.Parse(Example());
+            AsepriteImportPlan Prepare() => AsepriteImport.Prepare(harness.Project, harness.Resources, sheet,
+                new AsepriteImportRecord
+                {
+                    Prefix = "Donut", Namespace = "Game.Animations", Layers = true, JsonPath = harness.Json
+                }, _ => null);
+            var first = Prepare();
+            await AsepriteImport.Commit(harness.Project, harness.Resources, sheet, first, harness.Image);
+            var second = Prepare();
+            await AsepriteImport.Commit(harness.Project, harness.Resources, sheet, second, harness.Image);
+            Assert.Equal("Game_Animations_Donut_2.json", Path.GetFileName(AsepriteImport.RecordPath(harness.Project, second.Record)));
+            Assert.Equal(first.Record.Id, AsepriteImport.ReadRecord(AsepriteImport.RecordPath(harness.Project, first.Record)).Id);
+            Assert.Equal(second.Record.Id, AsepriteImport.ReadRecord(AsepriteImport.RecordPath(harness.Project, second.Record)).Id);
+            var directory = Path.Combine(harness.Project.ProjectContentPath, "Aseprite", "Game_Animations_Donut_2");
+            var occupiedJson = Path.Combine(directory, "Game_Animations_Donut_2_2.json");
+            File.WriteAllText(occupiedJson, "Keep this existing JSON.");
+            var occupied = Path.Combine(directory, "Game_Animations_Donut_2_3.png");
+            Directory.CreateDirectory(occupied);
+            var updated = AsepriteImport.Prepare(harness.Project, harness.Resources, sheet, second.Record, _ => null);
+            await AsepriteImport.Commit(harness.Project, harness.Resources, sheet, updated, harness.Image);
+            var root = harness.Provider.Load(harness.Project, second.Components[0].FullName);
+            Assert.All(root.Children, child => Assert.Equal(
+                Path.Combine("Aseprite", "Game_Animations_Donut_2", "Game_Animations_Donut_2_4.png"),
+                child.Properties.Single(property => property.Name == "Texture").Value));
+            Assert.True(Directory.Exists(occupied));
+            Assert.Equal("Keep this existing JSON.", File.ReadAllText(occupiedJson));
+            Assert.Equal(File.ReadAllBytes(harness.Json), File.ReadAllBytes(Path.Combine(directory, "Game_Animations_Donut_2_4.json")));
+            Assert.True(File.Exists(Path.Combine(directory, "Game_Animations_Donut_2.png")));
+            Assert.Equal(2, Directory.GetFiles(AsepriteImport.RecordDirectory(harness.Project), "*.json").Length);
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task LegacyImport_ReimportMigratesMappingWithoutChangingIdentityOrDeletingOldImages()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(TileDialogTestApp));
+        await session.Dispatch(async () =>
+        {
+            using var harness = new ImportHarness();
+            var sheet = AsepriteSheet.Parse(Example());
+            var plan = AsepriteImport.Prepare(harness.Project, harness.Resources, sheet,
+                new AsepriteImportRecord
+                {
+                    Prefix = "Donut", Namespace = "Game.Animations", Layers = true, JsonPath = harness.Json
+                }, _ => null);
+            await AsepriteImport.Commit(harness.Project, harness.Resources, sheet, plan, harness.Image);
+            var recordPath = AsepriteImport.RecordPath(harness.Project, plan.Record);
+            var legacyJson = JsonNode.Parse(File.ReadAllText(recordPath)).AsObject();
+            legacyJson.Remove(nameof(AsepriteImportRecord.StorageName));
+            var legacyRecordPath = Path.Combine(AsepriteImport.RecordDirectory(harness.Project), plan.Record.Id + ".json");
+            File.WriteAllText(legacyRecordPath, legacyJson.ToJsonString());
+            File.Delete(recordPath);
+            var root = harness.Provider.Load(harness.Project, plan.Components[0].FullName);
+            var sprite = root.Children.First();
+            var texture = sprite.Properties.Single(property => property.Name == "Texture");
+            var legacyTexture = Path.Combine("Aseprite", plan.Record.Id, Guid.NewGuid().ToString("N") + ".png");
+            var legacyTexturePath = Path.Combine(harness.Project.ProjectContentPath, legacyTexture);
+            Directory.CreateDirectory(Path.GetDirectoryName(legacyTexturePath));
+            File.Copy(Path.Combine(harness.Project.ProjectContentPath, (string)texture.Value), legacyTexturePath);
+            texture.Value = legacyTexture;
+            var originalImage = File.ReadAllBytes(legacyTexturePath);
+            var legacy = AsepriteImport.ReadRecord(legacyRecordPath);
+            Assert.Equal(legacyRecordPath, AsepriteImport.RecordPath(harness.Project, legacy));
+            var updated = AsepriteImport.Prepare(harness.Project, harness.Resources, sheet, legacy, _ => root);
+            await AsepriteImport.Commit(harness.Project, harness.Resources, sheet, updated, harness.Image);
+            Assert.False(File.Exists(legacyRecordPath));
+            var migratedPath = Assert.Single(Directory.GetFiles(AsepriteImport.RecordDirectory(harness.Project), "*.json"));
+            Assert.Equal("Game_Animations_Donut_2.json", Path.GetFileName(migratedPath));
+            var migrated = AsepriteImport.ReadRecord(migratedPath);
+            Assert.Equal(legacy.Id, migrated.Id);
+            Assert.Equal(legacy.Entries.Select(entry => entry.ChildId), migrated.Entries.Select(entry => entry.ChildId));
+            Assert.Equal(originalImage, File.ReadAllBytes(legacyTexturePath));
+            Assert.All(root.Children, child => Assert.Equal(
+                Path.Combine("Aseprite", "Game_Animations_Donut_2", "Game_Animations_Donut_2.png"),
+                child.Properties.Single(property => property.Name == "Texture").Value));
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task MissingSourceJson_FailsBeforeCreatingImportContentOrComponents()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(TileDialogTestApp));
+        await session.Dispatch(async () =>
+        {
+            using var harness = new ImportHarness();
+            var sheet = AsepriteSheet.Parse(Example());
+            var plan = AsepriteImport.Prepare(harness.Project, harness.Resources, sheet,
+                new AsepriteImportRecord
+                {
+                    Prefix = "Donut", Namespace = "Game.Animations", Layers = true, JsonPath = harness.Json
+                }, _ => null);
+            File.Delete(harness.Json);
+            await Assert.ThrowsAsync<FileNotFoundException>(() =>
+                AsepriteImport.Commit(harness.Project, harness.Resources, sheet, plan, harness.Image));
+            Assert.Empty(harness.Provider.ListAll(harness.Project));
+            Assert.False(Directory.Exists(Path.Combine(harness.Project.ProjectContentPath, "Aseprite")));
+            Assert.False(Directory.Exists(AsepriteImport.RecordDirectory(harness.Project)));
+        }, CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("..")]
+    [InlineData("..\\outside")]
+    [InlineData("outside/file")]
+    public void ReadRecord_RejectsUnsafeStorageNames(string storageName)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "typeo-aseprite-record-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            File.WriteAllText(path, JsonSerializer.Serialize(new AsepriteImportRecord { StorageName = storageName }));
+            Assert.Throws<InvalidDataException>(() => AsepriteImport.ReadRecord(path));
+        }
+        finally { File.Delete(path); }
     }
 
     [Fact]
@@ -335,6 +476,7 @@ public class AsepriteImportTests
     {
         internal string Folder { get; } = Path.Combine(Path.GetTempPath(), "typeo-aseprite-test-" + Guid.NewGuid().ToString("N"));
         internal string Image => Path.Combine(Folder, "source.png");
+        internal string Json => Path.Combine(Folder, "source.json");
         internal Project Project { get; }
         internal IResourceModel Resources { get; }
         internal IComponentProvider Provider { get; }
@@ -344,6 +486,7 @@ public class AsepriteImportTests
         internal ImportHarness()
         {
             Directory.CreateDirectory(Folder);
+            File.WriteAllText(Json, Example(), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
             var dto = Activator.CreateInstance(typeof(Project).Assembly.GetType("TypeD.Models.DTO.ProjectDTO", true));
             dto.GetType().GetProperty("ProjectName").SetValue(dto, "Game");
             Project = (Project)Activator.CreateInstance(typeof(Project), BindingFlags.Instance | BindingFlags.NonPublic,

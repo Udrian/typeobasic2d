@@ -55,8 +55,15 @@ nearest frame. Durations too short or long for the timeline are rejected.
 
 Packed, trimmed and rotated sprites are expanded into uniform tiles, padded to
 the largest original source size. The normalized PNG is stored in project
-content under **Aseprite**; original files are untouched. Imports are limited to
-4096-pixel tiles, a 16384-pixel sheet height and 16 megapixels.
+content under **Aseprite**, alongside an unchanged copy of the supplied JSON;
+original files are untouched. Generated folders, PNGs, source JSON copies
+and import-mapping JSON files use the namespace and component prefix, for example
+**Aseprite/Game_Animations_Donut/Game_Animations_Donut.png** and
+**TypeO/editor/aseprite/Game_Animations_Donut.json**. Numeric suffixes distinguish
+imports with the same name and retain a separate PNG/JSON pair for each reimport.
+The source JSON keeps its original atlas coordinates; it is not rewritten for
+the normalized PNG.
+Imports are limited to 4096-pixel tiles, a 16384-pixel sheet height and 16 megapixels.
 
 To reimport, select the saved import in the wizard and choose the updated source
 files. Import mappings are stored under **TypeO/editor/aseprite**; keep these
@@ -69,8 +76,10 @@ retained rather than deleted, and new tags are added. Keep imported layer names
 and drawable IDs intact so they can be matched on subsequent imports.
 
 An existing import retains its layout and component naming; create a new import
-to choose a different layout. Previous generated PNGs are kept because existing
-component instances may still reference them.
+to choose a different layout. Previous generated PNGs and source JSON copies are
+kept because existing component instances may still reference the images.
+Older ID-named imports are still recognized. Their mapping JSON adopts a readable
+name on reimport; previously generated images remain at their original paths.
 
 ## Animation entity
 
