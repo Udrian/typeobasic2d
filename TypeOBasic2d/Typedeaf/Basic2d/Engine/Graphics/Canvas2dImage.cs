@@ -35,7 +35,12 @@ namespace TypeOEngine.Typedeaf.Basic2d.Engine.Graphics
         /// <param name="blendMode">How the color blends with the texture, a <see cref="TypeOEngine.Typedeaf.TypeOBasic2d.Entities.Drawables.PolygonColorBlend"/> value. Default, Normal and Multiply tint the texture.</param>
         public static void DrawImage(this ICanvas canvas, Texture texture, Vec2 pos, Vec2? scale = null, double rotation = 0, Vec2? origin = null, Color? color = null, Flipped flipped = Flipped.None, Rectangle? source = null, IAnchor2d anchor = null, int blendMode = 0)
         {
-                    if (CanvasDrawCommandQueue.TryEnqueue(() => canvas.DrawImage(texture, pos, scale, rotation, origin, color, flipped, source, anchor, blendMode)))
+            canvas.DrawImage(texture, pos, scale, rotation, origin, color, flipped, source, anchor, blendMode, null);
+        }
+
+        internal static void DrawImage(this ICanvas canvas, Texture texture, Vec2 pos, Vec2? scale, double rotation, Vec2? origin, Color? color, Flipped flipped, Rectangle? source, IAnchor2d anchor, int blendMode, Rectangle? textureRegion)
+        {
+            if (CanvasDrawCommandQueue.TryEnqueue(() => canvas.DrawImage(texture, pos, scale, rotation, origin, color, flipped, source, anchor, blendMode, textureRegion)))
                 return;
 
             CanvasDrawCommandQueue.FlushPendingBatch();
@@ -46,25 +51,42 @@ namespace TypeOEngine.Typedeaf.Basic2d.Engine.Graphics
                 pos += offset;
 
                 TexturedPrimitive.PrimitiveDrawType = PrimitiveDrawType.Triangle;
-                var imageSize = texture.Size * (scale ?? Vec2.One);
+                var imageSize = (textureRegion?.Size ?? texture.Size) * (scale ?? Vec2.One);
                 TexturedPrimitive.Size = imageSize;
+                TexturedPrimitive.Vertices[0].Position = new Vec3(imageSize.X, 0, 0);
+                TexturedPrimitive.Vertices[1].Position = new Vec3(imageSize.X, imageSize.Y, 0);
+                TexturedPrimitive.Vertices[2].Position = new Vec3(0, imageSize.Y, 0);
+                TexturedPrimitive.Vertices[3].Position = Vec3.Zero;
                 if (source.HasValue && !ApplySourceClip(TexturedPrimitive, imagePosition, imageSize, source.Value))
                     return;
 
                 ApplyFlipping(TexturedPrimitive, flipped);
+                if (textureRegion is { } region)
+                    for (var i = 0; i < 4; i++)
+                        TexturedPrimitive.Vertices[i].TexCoord =
+                            (region.Pos + TexturedPrimitive.Vertices[i].TexCoord * region.Size) / texture.Size;
                 try
                 {
                     DrawWithEntityClipping(canvas, anchor, () =>
                     {
                         ActivateShader(tkCanvas.TextureShader, tkCanvas, pos, rotation, color ?? Color.White, origin, anchor);
                         tkCanvas.TextureShader.Set("blendMode", blendMode);
-                        tkTexture.Use();
                         try
                         {
+                            if (textureRegion is { } sampleRegion)
+                            {
+                                var minimum = (sampleRegion.Pos + new Vec2(0.5)) / texture.Size;
+                                var maximum = (sampleRegion.Pos + sampleRegion.Size - new Vec2(0.5)) / texture.Size;
+                                tkCanvas.TextureShader.Set("textureRegion", minimum.X, minimum.Y, maximum.X, maximum.Y);
+                                tkCanvas.TextureShader.Set("clampTextureRegion", 1);
+                            }
+                            tkTexture.Use();
                             TexturedPrimitive.Draw();
                         }
                         finally
                         {
+                            if (textureRegion.HasValue)
+                                tkCanvas.TextureShader.Set("clampTextureRegion", 0);
                             tkCanvas.TextureShader.Set("blendMode", 0);
                         }
                     });

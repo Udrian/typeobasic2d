@@ -23,6 +23,9 @@ public class PropertyGroupTests
     [InlineData(typeof(DrawableTexture), "Color", "Rendering")]
     [InlineData(typeof(DrawableTexture), "Flipped", "Rendering")]
     [InlineData(typeof(DrawableTexture), "SizeMode", "Rendering")]
+    [InlineData(typeof(DrawableTexture), "TileWidth", "Tiling")]
+    [InlineData(typeof(DrawableTexture), "TileHeight", "Tiling")]
+    [InlineData(typeof(DrawableTexture), "CurrentFrame", "Tiling")]
     [InlineData(typeof(DrawableFont), "SizeMode", "Rendering")]
     public void BuiltInProperties_PreserveGroupsIncludingInheritedAttributes(Type type, string name, string group)
     {

@@ -18,11 +18,51 @@ namespace TypeOEngine.Typedeaf.TypeOBasic2d
         /// The <see cref="Draw(ICanvas)"/> method is used to render the texture on the specified canvas.</remarks>
         public class DrawableTexture : Drawable2d
         {
+            private int _tileWidth;
+            private int _tileHeight;
+            private int _currentFrame;
+
             /// <summary>
             /// Gets or sets the texture associated with the object.
             /// </summary>
             [TypeOProperty("Gets or sets the texture associated with the object.", Group = "Rendering")]
             public Texture Texture { get; set; }
+
+            /// <summary>Gets or sets the tile width in pixels. Zero disables sprite-sheet slicing.</summary>
+            [TypeOProperty("Tile width in pixels. Set both tile dimensions above zero to use a sprite sheet.", Group = "Tiling")]
+            public int TileWidth
+            {
+                get => _tileWidth;
+                set
+                {
+                    ArgumentOutOfRangeException.ThrowIfNegative(value);
+                    _tileWidth = value;
+                }
+            }
+
+            /// <summary>Gets or sets the tile height in pixels. Zero disables sprite-sheet slicing.</summary>
+            [TypeOProperty("Tile height in pixels. Set both tile dimensions above zero to use a sprite sheet.", Group = "Tiling")]
+            public int TileHeight
+            {
+                get => _tileHeight;
+                set
+                {
+                    ArgumentOutOfRangeException.ThrowIfNegative(value);
+                    _tileHeight = value;
+                }
+            }
+
+            /// <summary>Gets or sets the zero-based frame, ordered left-to-right then top-to-bottom. Display clamps to the last full tile.</summary>
+            [TypeOProperty("Zero-based sprite-sheet frame, ordered left-to-right then top-to-bottom. Display clamps to the last full tile.", Group = "Tiling")]
+            public int CurrentFrame
+            {
+                get => _currentFrame;
+                set
+                {
+                    ArgumentOutOfRangeException.ThrowIfNegative(value);
+                    _currentFrame = value;
+                }
+            }
 
             /// <summary>
             /// Gets or sets the color associated with the object.
@@ -43,18 +83,18 @@ namespace TypeOEngine.Typedeaf.TypeOBasic2d
             public Flipped Flipped { get; set; }
 
             /// <summary>
-            /// Gets or sets the size of the texture display area. If set to zero, the texture's natural size is used.
+            /// Gets or sets the display area. Zero uses the selected tile's natural size, or the full texture when slicing is disabled.
             /// </summary>
             public override Vec2 Size 
             { 
-                get { return base.Size == Vec2.Zero ? (Texture?.Size ?? Vec2.Zero) : base.Size; }
+                get { return base.Size == Vec2.Zero ? (GetTextureRegion()?.Size ?? (Texture?.Size ?? Vec2.Zero)) : base.Size; }
                 set { base.Size = value; }
             }
 
             /// <summary>
-            /// Gets or sets how the texture is rendered within the Size bounds. Auto uses the texture's natural size.
+            /// Gets or sets how the texture is rendered within the Size bounds. Auto uses the tile's natural size, or the full texture when slicing is disabled.
             /// </summary>
-            [TypeOProperty("Gets or sets how the texture is rendered within the Size bounds. Auto uses the texture's natural size.", Group = "Rendering")]
+            [TypeOProperty("Gets or sets how the texture is rendered within the Size bounds. Auto uses the tile's natural size, or the full texture when slicing is disabled.", Group = "Rendering")]
             public SizeMode SizeMode { get; set; }
 
             /// <summary>
@@ -88,6 +128,19 @@ namespace TypeOEngine.Typedeaf.TypeOBasic2d
                 //Texture?.Cleanup();
             }
 
+            internal Rectangle? GetTextureRegion()
+            {
+                if (Texture == null || TileWidth == 0 || TileHeight == 0) return null;
+
+                var columns = Texture.Size.X / TileWidth;
+                var rows = Texture.Size.Y / TileHeight;
+                if (columns == 0 || rows == 0)
+                    throw new InvalidOperationException($"Tile size {TileWidth}x{TileHeight} does not fit texture size {Texture.Size.X}x{Texture.Size.Y}.");
+
+                var frame = Math.Min((long)CurrentFrame, (long)columns * rows - 1);
+                return new Rectangle(frame % columns * TileWidth, frame / columns * TileHeight, TileWidth, TileHeight);
+            }
+
             /// <summary>
             /// Draws the current entity on the specified canvas using the configured texture, position, scale,
             /// rotation, color, and other properties.
@@ -100,13 +153,15 @@ namespace TypeOEngine.Typedeaf.TypeOBasic2d
             {
                 if (Texture == null) return;
 
+                var textureRegion = GetTextureRegion();
+                var textureSize = textureRegion?.Size ?? Texture.Size;
                 var displaySize = Size;
                 var drawScale = Scale;
-                var actualSize = Texture.Size * drawScale;
+                var actualSize = textureSize * drawScale;
 
                 if (SizeMode == SizeMode.Stretch && displaySize != Vec2.Zero)
                 {
-                    var stretchScale = displaySize / Texture.Size;
+                    var stretchScale = displaySize / textureSize;
                     drawScale = stretchScale * Scale;
                     actualSize = displaySize * Scale;
                 }
@@ -133,7 +188,8 @@ namespace TypeOEngine.Typedeaf.TypeOBasic2d
                     flipped: Flipped,
                     source: sourceRect,
                     anchor: Parent as Entity2d,
-                    blendMode: (int)Blend
+                    blendMode: (int)Blend,
+                    textureRegion: textureRegion
                 );
             }
         }

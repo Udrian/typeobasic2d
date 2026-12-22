@@ -1,5 +1,20 @@
 # typeobasic2d
 
+## Texture sprite sheets
+
+On **DrawableTexture**, set **TileWidth** and **TileHeight** in the **Tiling**
+property group to the tile dimensions in pixels. **CurrentFrame** selects a tile:
+frame 0 is the top-left tile, followed by tiles left-to-right, then top-to-bottom.
+Only complete tiles are used; frame numbers past the end display the last tile.
+Tile dimensions and frame numbers must be nonnegative, and an enabled tile must
+fit inside the texture.
+
+Leaving either tile dimension at 0 preserves full-texture rendering. With slicing
+enabled, the natural display size is one tile; explicit **Size**, **SizeMode**,
+origin, scale, rotation, flipping, and color blending still apply. The three
+properties can be edited in the Properties panel or keyframed in the Timeline.
+They are also available through **DrawableTextureOption** when creating drawables.
+
 ## Animation entity
 
 Create an entity type based on **AnimationEntity**, which inherits **Entity2d**.
