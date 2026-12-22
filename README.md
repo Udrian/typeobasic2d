@@ -15,6 +15,22 @@ origin, scale, rotation, flipping, and color blending still apply. The three
 properties can be edited in the Properties panel or keyframed in the Timeline.
 They are also available through **DrawableTextureOption** when creating drawables.
 
+### Generate a tile animation
+
+Add a **DrawableTexture** child to a Timeline layer, then right-click it under
+**Layer children** and select **Generate tile animation...**. Set the tile width
+and height, zero-based starting tile, number of frames, and tile FPS. The dialog
+loops a live preview without changing the animation until **Confirm** is pressed.
+
+The sequence starts at the timeline playhead. The timeline's FPS is preserved;
+tile FPS cannot exceed it, and timing is quantized to whole timeline frames.
+Confirm merges the tile dimensions and frame values into unlocked poses as one
+undoable edit, automatically selecting those properties and extending the end
+frame if necessary. Other children, unrelated values, and existing interpolation
+are preserved; hold keys are added when needed for stepped sprite playback.
+A locked key anywhere in the generated range prevents the operation without
+changing anything. **Cancel** leaves the animation unchanged.
+
 ## Animation entity
 
 Create an entity type based on **AnimationEntity**, which inherits **Entity2d**.

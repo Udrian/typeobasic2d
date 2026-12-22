@@ -17,6 +17,7 @@ using TypeDCore.Models.Data.Hooks;
 using TypeDCore.Models.Data;
 using TypeDCore.Models.Interfaces;
 using TypeOEngine.Typedeaf.Core.Common;
+using TypeDBasic2d.Models;
 
 namespace TypeDBasic2d
 {
@@ -65,6 +66,7 @@ namespace TypeDBasic2d
         PolygonEditor2DDrawable PolygonEditor { get; set; }
         volatile PropertyEditorSession PolygonSession;
         List<Component> SelectedComponents { get; set; } = new List<Component>();
+        TextureAnimationTimeline TextureAnimationTimeline { get; set; }
 
         public override void Initializer(Project project)
         {
@@ -95,6 +97,7 @@ namespace TypeDBasic2d
             ComponentProvider.AddBaseTypeComponent(Basic2dComponent.DrawablePolygonComponent());
             PropertyModel.Register(new PolygonPointListPropertyDefinition());
             PropertyModel.RegisterTemplate(new PolygonPointsPropertyTemplate());
+            TextureAnimationTimeline = new TextureAnimationTimeline(project, Resources);
 
             // Hooks
             HookModel.AddHook<TypeOObjectAddedToViewHook>(AddDebugDrawableComponent);
@@ -117,6 +120,8 @@ namespace TypeDBasic2d
 
         public override void Uninitializer()
         {
+            TextureAnimationTimeline?.Dispose();
+            TextureAnimationTimeline = null;
             // Data
             ComponentProvider.RemoveBaseTypeComponent(Basic2dComponent.Entity2dComponent());
             ComponentProvider.RemoveBaseTypeComponent(Basic2dComponent.AnimationEntityComponent());
