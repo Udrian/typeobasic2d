@@ -19,6 +19,15 @@ namespace TypeOEngine.Typedeaf.TypeOBasic2d
             /// </summary>
             public Texture Texture { get; set; }
 
+            /// <summary>Gets or sets the sprite-sheet tile width in pixels. Zero disables slicing.</summary>
+            public int? TileWidth { get; set; }
+
+            /// <summary>Gets or sets the sprite-sheet tile height in pixels. Zero disables slicing.</summary>
+            public int? TileHeight { get; set; }
+
+            /// <summary>Gets or sets the zero-based sprite-sheet frame.</summary>
+            public int? CurrentFrame { get; set; }
+
             /// <summary>
             /// Gets or sets the size of the texture display area.
             /// </summary>
@@ -38,7 +47,7 @@ namespace TypeOEngine.Typedeaf.TypeOBasic2d
             /// Creates and initializes a <see cref="DrawableTexture"/> object.
             /// </summary>
             /// <remarks>If the <see cref="Texture"/> property is not <see langword="null"/>, it will
-            /// be assigned to the <paramref name="obj"/> instance. Size, SizeMode, and Flipped options are also applied if provided.</remarks>
+            /// be assigned to the <paramref name="obj"/> instance. Tiling, frame, Size, SizeMode, and Flipped options are also applied if provided.</remarks>
             /// <param name="obj">The <see cref="DrawableTexture"/> instance to be initialized.</param>
             /// <returns><see langword="true"/> if the object was successfully created and initialized; otherwise,
             /// <see langword="false"/>.</returns>
@@ -48,6 +57,12 @@ namespace TypeOEngine.Typedeaf.TypeOBasic2d
 
                 if(Texture != null)
                     obj.Texture = Texture;
+                if(TileWidth.HasValue)
+                    obj.TileWidth = TileWidth.Value;
+                if(TileHeight.HasValue)
+                    obj.TileHeight = TileHeight.Value;
+                if(CurrentFrame.HasValue)
+                    obj.CurrentFrame = CurrentFrame.Value;
                 if(Size.HasValue)
                     obj.Size = Size.Value;
                 if(SizeMode.HasValue)

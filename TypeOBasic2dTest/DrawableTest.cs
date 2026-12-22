@@ -81,6 +81,72 @@ namespace TypeOBasic2dTest
             Assert.Equal(new Vec2(8, 16), drawable.Size);
         }
 
+        [Theory]
+        [InlineData(0, 0, 0)]
+        [InlineData(1, 32, 0)]
+        [InlineData(2, 0, 16)]
+        [InlineData(3, 32, 16)]
+        [InlineData(int.MaxValue, 32, 16)]
+        public void DrawableTexture_TilesUseFullRowsAndClampTheDisplayedFrame(int frame, int x, int y)
+        {
+            var drawable = new DrawableTexture
+            {
+                Texture = new StubTexture(new Vec2i(65, 33)),
+                TileWidth = 32, TileHeight = 16, CurrentFrame = frame
+            };
+
+            Assert.Equal(new Rectangle(x, y, 32, 16), drawable.GetTextureRegion());
+        }
+
+        [Fact]
+        public void DrawableTexture_TileSizeDrivesNaturalBoundsAndCanBeDisabledOrOverridden()
+        {
+            var drawable = new DrawableTexture
+            {
+                TileWidth = 16, TileHeight = 8, Position = new Vec2(30, 40),
+                Scale = new Vec2(2, 3), Origin = new Vec2(0.5, 0.5)
+            };
+            Assert.Equal(Vec2.Zero, drawable.Size);
+            drawable.Texture = new StubTexture(new Vec2i(64, 32));
+            Assert.Equal(new Vec2(16, 8), drawable.Size);
+            Assert.Equal(new Rectangle(14, 28, 32, 24), drawable.BoundingBox);
+            drawable.Size = new Vec2(10, 20);
+            drawable.TileWidth = 32;
+            Assert.Equal(new Vec2(10, 20), drawable.Size);
+            drawable.Size = Vec2.Zero;
+            Assert.Equal(new Vec2(32, 8), drawable.Size);
+            drawable.TileHeight = 0;
+            Assert.Null(drawable.GetTextureRegion());
+            Assert.Equal(new Vec2(64, 32), drawable.Size);
+            drawable.TileHeight = 8;
+            drawable.TileWidth = 0;
+            Assert.Null(drawable.GetTextureRegion());
+            Assert.Equal(new Vec2(64, 32), drawable.Size);
+        }
+
+        [Theory]
+        [InlineData(65, 16)]
+        [InlineData(16, 33)]
+        public void DrawableTexture_ReportsTilesThatDoNotFit(int width, int height)
+        {
+            var drawable = new DrawableTexture
+            {
+                Texture = new StubTexture(new Vec2i(64, 32)), TileWidth = width, TileHeight = height
+            };
+
+            Assert.Throws<InvalidOperationException>(() => drawable.GetTextureRegion());
+        }
+
+        [Fact]
+        public void DrawableTexture_RejectsNegativeTileSettings()
+        {
+            var drawable = new DrawableTexture();
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => drawable.TileWidth = -1);
+            Assert.Throws<ArgumentOutOfRangeException>(() => drawable.TileHeight = -1);
+            Assert.Throws<ArgumentOutOfRangeException>(() => drawable.CurrentFrame = -1);
+        }
+
         [Fact]
         public void DrawableTexture_Origin_DefaultIsZero()
         {
@@ -144,12 +210,16 @@ namespace TypeOBasic2dTest
             {
                 Texture = texture,
                 Size = new Vec2(8, 8),
-                SizeMode = SizeMode.Stretch
+                SizeMode = SizeMode.Stretch,
+                TileWidth = 2,
+                TileHeight = 2,
+                CurrentFrame = 2
             });
 
             Assert.Same(texture, drawable.Texture);
             Assert.Equal(new Vec2(8, 8), drawable.Size);
             Assert.Equal(SizeMode.Stretch, drawable.SizeMode);
+            Assert.Equal(new Rectangle(0, 2, 2, 2), drawable.GetTextureRegion());
         }
 
         [Fact]

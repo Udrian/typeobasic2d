@@ -70,7 +70,8 @@ namespace TypeDBasic2d.Typedeaf.Core.Entities.Drawables
         {
             var session = GetSession?.Invoke();
             var overlay = session == null ? null : FindOverlay?.Invoke(session.Component);
-            if (session == null || overlay?.TypeOObject is not DrawablePolygon polygon || MouseInputService == null)
+            if (session == null || overlay?.TypeOObject is not DrawablePolygon polygon
+                || !overlay.IsVisibleInAnimation || MouseInputService == null)
             {
                 if (_dragSession != null)
                     EndDrag(false);

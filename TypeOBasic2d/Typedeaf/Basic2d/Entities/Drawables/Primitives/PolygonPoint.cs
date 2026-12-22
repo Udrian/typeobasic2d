@@ -1,4 +1,5 @@
 using TypeOEngine.Typedeaf.Core.Common;
+using TypeOEngine.Typedeaf.Core.Entities.Drawables;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities.Drawables;
 
 namespace TypeOBasic2d.Typedeaf.Basic2d.Entities.Drawables.Primitives
@@ -6,7 +7,7 @@ namespace TypeOBasic2d.Typedeaf.Basic2d.Entities.Drawables.Primitives
     /// <summary>
     /// A point of a <see cref="DrawablePolygon"/>, with a position, a color and a blend for how the color is blended into the polygon color.
     /// </summary>
-    public struct PolygonPoint : IEquatable<PolygonPoint>
+    public struct PolygonPoint : IEquatable<PolygonPoint>, IAnimationInterpolatable
     {
         /// <summary>
         /// Gets or sets the position, relative to the top-left of the drawable's bounds.
@@ -51,6 +52,15 @@ namespace TypeOBasic2d.Typedeaf.Basic2d.Entities.Drawables.Primitives
             Position = position;
             Color = color;
             Blend = blend;
+        }
+
+        /// <inheritdoc/>
+        public object InterpolateTo(object target, double amount)
+        {
+            if (target is not PolygonPoint point) throw new ArgumentException("A polygon point target is required.", nameof(target));
+            return new PolygonPoint(
+                (Vec2)AnimationInterpolation.InterpolateValue(Position, point.Position, amount),
+                (Color)AnimationInterpolation.InterpolateValue(Color, point.Color, amount), Blend);
         }
 
         /// <inheritdoc/>
