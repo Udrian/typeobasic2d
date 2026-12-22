@@ -266,6 +266,7 @@ public class AsepriteImportTests
             var removedTag = recordAfter.Entries.Single(entry => entry.Tag == "Idle");
             Assert.Contains(harness.Provider.Load(harness.Project, removedTag.Component).Children,
                 child => child.ID == removedTag.ChildId);
+            return true;
         }, CancellationToken.None);
     }
 
@@ -305,6 +306,7 @@ public class AsepriteImportTests
             Assert.Equal(File.ReadAllBytes(harness.Json), File.ReadAllBytes(Path.Combine(directory, "Game_Animations_Donut_2_4.json")));
             Assert.True(File.Exists(Path.Combine(directory, "Game_Animations_Donut_2.png")));
             Assert.Equal(2, Directory.GetFiles(AsepriteImport.RecordDirectory(harness.Project), "*.json").Length);
+            return true;
         }, CancellationToken.None);
     }
 
@@ -351,6 +353,56 @@ public class AsepriteImportTests
             Assert.All(root.Children, child => Assert.Equal(
                 Path.Combine("Aseprite", "Game_Animations_Donut_2", "Game_Animations_Donut_2.png"),
                 child.Properties.Single(property => property.Name == "Texture").Value));
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ImportedDefinitionBeforeBuild_PreservesInstanceIdsAndRepairsPreviouslySavedMissingIds()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(TileDialogTestApp));
+        await session.Dispatch(async () =>
+        {
+            using var harness = new ImportHarness();
+            var sheet = AsepriteSheet.Parse(Example());
+            var plan = AsepriteImport.Prepare(harness.Project, harness.Resources, sheet,
+                new AsepriteImportRecord
+                {
+                    Prefix = "Donut", Namespace = "Game.Animations", Layers = true, JsonPath = harness.Json
+                }, _ => null);
+            await AsepriteImport.Commit(harness.Project, harness.Resources, sheet, plan, harness.Image);
+            var importedName = plan.Components[0].FullName;
+            harness.Resources.Get<IHookModel>().AddHook<ExtractPropertiesHook>(hook =>
+            {
+                if (hook.Component.FullName == importedName)
+                    hook.Properties.Clear();
+            });
+            var definition = harness.Provider.Load(harness.Project, importedName);
+            Assert.Empty(definition.Properties);
+            var owner = harness.Provider.Create(harness.Project, "Owner", "Game",
+                harness.Provider.GetBaseTypeComponents().Single(component => component.ClassName == "AnimationEntity")).Component;
+            harness.Components.Add(harness.Project, owner, definition);
+            var instanceId = Assert.Single(owner.Children).ID;
+            Assert.True(Guid.TryParse(instanceId, out _));
+            await harness.Resources.Get<ISaveModel>().Save(harness.Project);
+            var restored = harness.Provider.Load(harness.Project, owner.FullName);
+            Assert.Equal(instanceId, Assert.Single(restored.Children).ID);
+            Assert.Equal(plan.Record.Entries.Select(entry => entry.ChildId),
+                restored.Children[0].Children.Select(child => child.ID));
+            var path = harness.Provider.GetPath(harness.Project, owner);
+            var legacy = JsonNode.Parse(File.ReadAllText(path));
+            legacy["Children"][0]["ID"] = "";
+            File.WriteAllText(path, legacy.ToJsonString());
+            var repaired = harness.Provider.Load(harness.Project, owner.FullName);
+            var repairedId = Assert.Single(repaired.Children).ID;
+            Assert.True(Guid.TryParse(repairedId, out _));
+            Assert.Contains(harness.Logs, message => message.Contains("missing child identifier", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(repaired, harness.Resources.Get<ISaveModel>().GetSaveContext<ComponentSaveContext>().Components);
+            await harness.Resources.Get<ISaveModel>().Save(harness.Project);
+            Assert.Equal(repairedId, Assert.Single(harness.Provider.Load(harness.Project, owner.FullName).Children).ID);
+            Assert.Contains(repairedId, File.ReadAllText(Path.Combine(harness.Project.ProjectComponentCodePath,
+                owner.FullName.Replace('.', Path.DirectorySeparatorChar) + ".typed.cs")));
+            return true;
         }, CancellationToken.None);
     }
 
@@ -373,6 +425,7 @@ public class AsepriteImportTests
             Assert.Empty(harness.Provider.ListAll(harness.Project));
             Assert.False(Directory.Exists(Path.Combine(harness.Project.ProjectContentPath, "Aseprite")));
             Assert.False(Directory.Exists(AsepriteImport.RecordDirectory(harness.Project)));
+            return true;
         }, CancellationToken.None);
     }
 
@@ -481,6 +534,7 @@ public class AsepriteImportTests
         internal IResourceModel Resources { get; }
         internal IComponentProvider Provider { get; }
         internal IComponentModel Components { get; }
+        internal List<string> Logs { get; } = new();
         private readonly IResourceModel _previous = ViewModelBase.ResourceModel;
 
         internal ImportHarness()
@@ -525,7 +579,11 @@ public class AsepriteImportTests
                 [typeof(IComponentProvider)] = Provider, [typeof(IComponentModel)] = Components,
                 [typeof(IHookModel)] = hooks, [typeof(ISaveModel)] = saves, [typeof(IPropertyModel)] = properties,
                 [typeof(IFormatVersionModel)] = formats, [typeof(IUINotifyModel)] = ui, [typeof(IProjectModel)] = projectModel,
-                [typeof(ILogModel)] = Proxy<ILogModel>((_, _) => null)
+                [typeof(ILogModel)] = Proxy<ILogModel>((method, args) =>
+                {
+                    if (method.Name == nameof(ILogModel.Log)) Logs.Add((string)args[0]);
+                    return null;
+                })
             };
             Resources = Proxy<IResourceModel>((method, _) => services[method.GetGenericArguments()[0]]);
             foreach (var service in services.Values)
