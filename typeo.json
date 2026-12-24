@@ -8,9 +8,9 @@
   ],
   "dependencies": [
     "Udrian@TypeOCore-2.1.0",
-    "Udrian@TypeD-1.2.0;dev",
+    "Udrian@TypeD-2.0.0;dev",
     "Udrian@TypeODesktop-2.0.0;dev",
-    "Udrian@TypeOTK-2.1.0",
+    "Udrian@TypeOTK-3.0.0",
     "Avalonia-12.1.4;nuget;dev",
     "Avalonia.Desktop-12.1.4;nuget;dev",
     "Avalonia.Themes.Fluent-12.1.4;nuget;dev",
