@@ -101,6 +101,7 @@ namespace TypeDBasic2d.Typedeaf.Core.Entities.Drawables
         private double UnitsPerPixel { get; set; } = 1;
 
         private bool IsBoxSelecting { get; set; }
+        internal ISimulationModel SimulationModel { get; set; }
         private Vec2 BoxStart { get; set; }
         private bool BoxAddsToSelection { get; set; }
 
@@ -145,6 +146,12 @@ namespace TypeDBasic2d.Typedeaf.Core.Entities.Drawables
         /// <param name="canvas">The canvas to draw on.</param>
         public override void Draw(ICanvas canvas)
         {
+            if (SimulationModel?.ComponentPlayActive == true)
+            {
+                if (IsDragging || IsBoxSelecting)
+                    ReleasePointer();
+                return;
+            }
             if (MouseInputService == null || EditorToolModel == null || GetDebugDrawables == null)
                 return;
 

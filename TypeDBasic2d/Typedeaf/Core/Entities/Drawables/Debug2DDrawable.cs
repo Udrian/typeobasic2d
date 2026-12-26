@@ -1,4 +1,5 @@
 ﻿using TypeD.Models.Data;
+using TypeD.Models.Interfaces;
 using TypeDCore.Models.Data;
 using TypeDCore.Models.Interfaces;
 using TypeOEngine.Typedeaf.Basic2d.Engine.Graphics;
@@ -55,6 +56,7 @@ namespace TypeDBasic2d.Typedeaf.Core.Entities.Drawables
         public IEditorToolModel EditorToolModel { get; set; }
 
         internal bool IsVisibleInAnimation => TypeOObject == null || AnimationVisibility.IsVisible(TypeOObject);
+        internal ISimulationModel SimulationModel { get; set; }
 
         /// <summary>
         /// Draws the outline when it is visible for the current display settings.
@@ -62,7 +64,7 @@ namespace TypeDBasic2d.Typedeaf.Core.Entities.Drawables
         /// <param name="canvas">The canvas to draw on.</param>
         public override void Draw(ICanvas canvas)
         {
-            if (!IsVisibleInAnimation)
+            if (SimulationModel?.ComponentPlayActive == true || !IsVisibleInAnimation)
                 return;
             var display = EditorToolModel;
             // The selected bounding boxes stay visible even when bounding boxes are hidden

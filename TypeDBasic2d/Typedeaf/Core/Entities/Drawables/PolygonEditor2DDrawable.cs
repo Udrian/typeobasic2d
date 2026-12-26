@@ -42,6 +42,7 @@ namespace TypeDBasic2d.Typedeaf.Core.Entities.Drawables
 
         /// <summary>Gets or sets the model providing pointer capture and the selection suspension.</summary>
         public IEditorToolModel EditorToolModel { get; set; }
+        internal ISimulationModel SimulationModel { get; set; }
 
         /// <summary>Gets or sets the registry used to execute editor commands.</summary>
         public IEditorCommandRegistry EditorCommandRegistry { get; set; }
@@ -68,7 +69,7 @@ namespace TypeDBasic2d.Typedeaf.Core.Entities.Drawables
         /// <inheritdoc/>
         public override void Draw(ICanvas canvas)
         {
-            var session = GetSession?.Invoke();
+            var session = SimulationModel?.ComponentPlayActive == true ? null : GetSession?.Invoke();
             var overlay = session == null ? null : FindOverlay?.Invoke(session.Component);
             if (session == null || overlay?.TypeOObject is not DrawablePolygon polygon
                 || !overlay.IsVisibleInAnimation || MouseInputService == null)

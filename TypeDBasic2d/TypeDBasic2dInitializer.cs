@@ -241,6 +241,7 @@ namespace TypeDBasic2d
             {
                 SelectionController = hook.Context.Game.Scenes.CurrentScene.Drawables.Create<SelectionController2DDrawable>();
                 SelectionController.Project = Project;
+                SelectionController.SimulationModel = Resources.Get<ISimulationModel>();
                 SelectionController.HookModel = HookModel;
                 SelectionController.EditorToolModel = EditorToolModel;
                 SelectionController.EditorCommandRegistry = EditorCommandRegistry;
@@ -257,6 +258,7 @@ namespace TypeDBasic2d
             {
                 PolygonEditor = hook.Context.Game.Scenes.CurrentScene.Drawables.Create<PolygonEditor2DDrawable>();
                 PolygonEditor.Project = Project;
+                PolygonEditor.SimulationModel = Resources.Get<ISimulationModel>();
                 PolygonEditor.EditorToolModel = EditorToolModel;
                 PolygonEditor.EditorCommandRegistry = EditorCommandRegistry;
                 PolygonEditor.GetSession = () => PolygonSession;
@@ -271,6 +273,7 @@ namespace TypeDBasic2d
             drawable.TypeOObject = hook.TypeOObject;
             drawable.Component = hook.Component;
             drawable.EditorToolModel = EditorToolModel;
+            drawable.SimulationModel = Resources.Get<ISimulationModel>();
             drawable.Position = position;
             drawable.Size = size;
             drawable.UpdateLines();
