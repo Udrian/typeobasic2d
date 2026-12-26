@@ -3,6 +3,7 @@ using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Basic2d.Engine.Graphics;
 using TypeOEngine.Typedeaf.TK.Contents;
 using TypeOEngine.Typedeaf.Core.Engine.Contents.ContentExtensions;
+using TypeOEngine.Typedeaf.TK.Engine.Graphics;
 
 namespace TypeOBasic2dTest
 {
@@ -226,6 +227,28 @@ namespace TypeOBasic2dTest
                 context.Exit();
             });
             typeO.Start();
+        }
+
+        [Fact]
+        public void DrawText_UsesLogicalViewportWhenFramebufferIsScaled()
+        {
+            Utility.DrawTest(context =>
+            {
+                var canvas = (TKCanvas)context.Game.Scenes.Canvas;
+                var framebufferSize = canvas.TKGame.FramebufferSize;
+                canvas.Viewport = new Rectangle(0, 0, framebufferSize.X / 2, framebufferSize.Y / 2);
+                canvas.UpdateProjection();
+                var font = context.Game.ContentLoader.LoadContent<TKFont>(Path.Combine("Mock", "Resources", "Lato-Black.ttf"), 32);
+
+                canvas.Clear(Color.Black);
+                canvas.PreDraw();
+                canvas.DrawText("Hello World!", font, Vec2.Zero);
+                canvas.Present();
+
+                var screenshot = canvas.Screenshot(new Rectangle(0, 0, framebufferSize.X, framebufferSize.Y));
+                Assert.Equal(Color.White, screenshot.PixelAt(10, 30));
+                context.Exit();
+            }).Start();
         }
 
         [Fact]

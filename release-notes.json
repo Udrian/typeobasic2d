@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "2.1.1",
+      "features": [],
+      "fixes": [
+        "Align text with other canvas drawing when the framebuffer and logical viewport use different scales."
+      ],
+      "breakingChanges": [
+        "The editor module requires TypeODesktop 3.0.0."
+      ]
+    },
+    {
       "version": "2.1.0",
       "features": [
         "Add AnimationEntity playback, layered animation, interpolation, and timeline events.",

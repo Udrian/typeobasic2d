@@ -1,6 +1,6 @@
 {
   "name": "TypeOBasic2d",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "externals": [
     "Mock/Resources/Lato-Black.ttf;test",
     "Mock/Resources/texture.png;test",
@@ -9,8 +9,8 @@
   "dependencies": [
     "Udrian@TypeOCore-2.1.0",
     "Udrian@TypeD-2.0.0;dev",
-    "Udrian@TypeODesktop-2.0.0;dev",
-    "Udrian@TypeOTK-3.0.0",
+    "Udrian@TypeODesktop-3.0.0;dev",
+    "Udrian@TypeOTK-3.1.0",
     "Avalonia-12.1.4;nuget;dev",
     "Avalonia.Desktop-12.1.4;nuget;dev",
     "Avalonia.Themes.Fluent-12.1.4;nuget;dev",

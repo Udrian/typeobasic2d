@@ -61,6 +61,7 @@ namespace TypeOEngine.Typedeaf.Basic2d.Engine.Graphics
                         modelMatrix,
                         new Vec2(tkCanvas.WorldTranslation.X, tkCanvas.WorldTranslation.Y),
                         tkCanvas.WorldScale,
+                        (float)tkCanvas.Viewport.Size.X,
                         (float)tkCanvas.Viewport.Size.Y,
                         clipRect
                     ));
