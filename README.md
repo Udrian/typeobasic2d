@@ -1,5 +1,30 @@
 # typeobasic2d
 
+## 2D collision geometry
+
+`Collision2d` in `TypeOEngine.Typedeaf.TypeOBasic2d.Collision` tests shapes in
+world coordinates. Create points, finite lines, circles, triangles, axis-aligned
+boxes or simple (including concave) polygons with `CollisionShape`. Shapes are
+closed: touching counts as an intersection.
+
+```csharp
+using TypeOEngine.Typedeaf.Core.Common;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Collision;
+
+var circle = CollisionShape.Circle(new Vec2(10, 10), 5);
+var line = CollisionShape.Line(new Vec2(0, 10), new Vec2(20, 10));
+var result = Collision2d.FindIntersection(circle, line);
+// result.Intersects is true; result.Points contains the boundary crossings.
+```
+
+`Intersects` also reports containment, which can have no boundary crossings.
+`Segments` contains shared straight boundary portions, and
+`CoincidentBoundaries` indicates identical circle boundaries. Points are
+deduplicated using a `1e-8` world-unit tolerance. Lines with equal endpoints and
+circles with zero radius act as points. Polygon vertices must be finite,
+distinct, non-self-intersecting and enclose a nonzero area. Drawable, entity,
+mouse and texture adapters are not yet part of this geometry API.
+
 ## Texture sprite sheets
 
 On **DrawableTexture**, set **TileWidth** and **TileHeight** in the **Tiling**
