@@ -102,19 +102,28 @@ public static class Collision2d
         if (a.Radius == 0) { PointAgainst(a.Center, b, result); return; }
         if (b.Radius == 0) { PointAgainst(b.Center, a, result); return; }
         var delta = b.Center - a.Center;
-        var distance = delta.Length();
-        if (distance > a.Radius + b.Radius + Epsilon) return;
+        var scale = Math.Max(Math.Abs(delta.X), Math.Abs(delta.Y));
+        var distance = scale == 0 ? 0 : scale * (delta / scale).Length();
+        var radiiSum = a.Radius + b.Radius;
+        if (distance > radiiSum + Epsilon) return;
         result.Intersects = true;
-        if (distance <= Epsilon)
+        if (distance == 0)
         {
-            result.CoincidentBoundaries = Math.Abs(a.Radius - b.Radius) <= Epsilon;
+            result.CoincidentBoundaries = a.Radius == b.Radius;
             return;
         }
-        if (distance < Math.Abs(a.Radius - b.Radius) - Epsilon) return;
-        var along = (a.Radius * a.Radius - b.Radius * b.Radius + distance * distance) / (2 * distance);
-        var heightSquared = a.Radius * a.Radius - along * along;
-        if (heightSquared < -Epsilon * Math.Max(1, a.Radius)) return;
         var direction = delta / distance;
+        if (distance > radiiSum)
+        {
+            var pointA = a.Center + direction * a.Radius;
+            var pointB = b.Center - direction * b.Radius;
+            result.AddPoint(pointA * 0.5 + pointB * 0.5);
+            return;
+        }
+        if (distance < Math.Abs(a.Radius - b.Radius)) return;
+        var along = distance * 0.5 +
+            (a.Radius - b.Radius) / distance * (a.Radius * 0.5 + b.Radius * 0.5);
+        var heightSquared = (a.Radius - along) * (a.Radius + along);
         var basePoint = a.Center + direction * along;
         var height = Math.Sqrt(Math.Max(0, heightSquared));
         var perpendicular = new Vec2(-direction.Y, direction.X) * height;

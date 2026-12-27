@@ -47,6 +47,109 @@ public class Collision2dTests
         Assert.True(Collision2d.FindIntersection(circle, CollisionShape.Circle(new Vec2(0, 0), 5)).CoincidentBoundaries);
     }
 
+    [Theory]
+    [InlineData(5e-9, 1.0)]
+    [InlineData(5e-9, 1.000000001)]
+    [InlineData(1e-200, 1.0)]
+    public void CirclesWithCloseDistinctCenters_ReturnActualCrossingsInBothOrders(double separation, double secondRadius)
+    {
+        var firstCenter = Vec2.Zero;
+        var secondCenter = new Vec2(separation, 0);
+        var a = CollisionShape.Circle(firstCenter, 1);
+        var b = CollisionShape.Circle(secondCenter, secondRadius);
+        var expectedX = separation * 0.5 + (1 - secondRadius) / separation * (0.5 + secondRadius * 0.5);
+
+        foreach (var result in new[] { Collision2d.FindIntersection(a, b), Collision2d.FindIntersection(b, a) })
+        {
+            Assert.True(result.Intersects);
+            Assert.False(result.CoincidentBoundaries);
+            Assert.Equal(2, result.Points.Count);
+            foreach (var point in result.Points)
+            {
+                Assert.InRange(Math.Abs(point.X - expectedX), 0, 1e-12);
+                Assert.InRange(Math.Abs(point.Distance(firstCenter) - 1), 0, 1e-12);
+                Assert.InRange(Math.Abs(point.Distance(secondCenter) - secondRadius), 0, 1e-12);
+            }
+            Assert.Contains(result.Points, point => point.Y > 0);
+            Assert.Contains(result.Points, point => point.Y < 0);
+        }
+    }
+
+    [Fact]
+    public void ConcentricCirclesWithDistinctRadii_AreContainedNotCoincident()
+    {
+        var a = CollisionShape.Circle(Vec2.Zero, 1);
+        var b = CollisionShape.Circle(Vec2.Zero, 1 - 5e-9);
+
+        foreach (var result in new[] { Collision2d.FindIntersection(a, b), Collision2d.FindIntersection(b, a) })
+        {
+            Assert.True(result.Intersects);
+            Assert.False(result.CoincidentBoundaries);
+            Assert.Empty(result.Points);
+        }
+    }
+
+    [Fact]
+    public void CloseContainedCircles_DoNotReportBoundaryCrossings()
+    {
+        var a = CollisionShape.Circle(Vec2.Zero, 1);
+        var b = CollisionShape.Circle(new Vec2(1e-9, 0), 1 - 5e-9);
+
+        foreach (var result in new[] { Collision2d.FindIntersection(a, b), Collision2d.FindIntersection(b, a) })
+        {
+            Assert.True(result.Intersects);
+            Assert.False(result.CoincidentBoundaries);
+            Assert.Empty(result.Points);
+        }
+    }
+
+    [Fact]
+    public void InternallyTangentCircles_ReportOneBoundaryPointInBothOrders()
+    {
+        var a = CollisionShape.Circle(Vec2.Zero, 5);
+        var b = CollisionShape.Circle(new Vec2(2, 0), 3);
+
+        foreach (var result in new[] { Collision2d.FindIntersection(a, b), Collision2d.FindIntersection(b, a) })
+        {
+            Assert.True(result.Intersects);
+            Assert.False(result.CoincidentBoundaries);
+            Assert.Equal(new Vec2(5, 0), Assert.Single(result.Points));
+        }
+    }
+
+    [Fact]
+    public void CloseInternallyTangentCircles_ReportOneBoundaryPoint()
+    {
+        var radius = 1 - 5e-9;
+        var a = CollisionShape.Circle(Vec2.Zero, 1);
+        var b = CollisionShape.Circle(new Vec2(1 - radius, 0), radius);
+
+        foreach (var result in new[] { Collision2d.FindIntersection(a, b), Collision2d.FindIntersection(b, a) })
+        {
+            Assert.False(result.CoincidentBoundaries);
+            Assert.True(Assert.Single(result.Points).Distance(new Vec2(1, 0)) < 1e-12);
+        }
+    }
+
+    [Theory]
+    [InlineData(5e-9, true)]
+    [InlineData(2e-8, false)]
+    public void ExternallySeparatedCircles_RespectContactTolerance(double gap, bool intersects)
+    {
+        var a = CollisionShape.Circle(Vec2.Zero, 1);
+        var b = CollisionShape.Circle(new Vec2(2 + gap, 0), 1);
+
+        foreach (var result in new[] { Collision2d.FindIntersection(a, b), Collision2d.FindIntersection(b, a) })
+        {
+            Assert.Equal(intersects, result.Intersects);
+            Assert.False(result.CoincidentBoundaries);
+            if (intersects)
+                Assert.True(Assert.Single(result.Points).Distance(new Vec2(1 + gap / 2, 0)) < 1e-12);
+            else
+                Assert.Empty(result.Points);
+        }
+    }
+
     [Fact]
     public void CollinearSegments_ReturnSharedSegmentOrSingleTouch()
     {

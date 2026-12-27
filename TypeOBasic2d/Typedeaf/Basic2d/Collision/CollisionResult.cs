@@ -22,6 +22,6 @@ public sealed class CollisionResult
     public IReadOnlyList<Vec2> Points { get; }
     /// <summary>Shared or approximately coincident boundary segments in world coordinates.</summary>
     public IReadOnlyList<CollisionSegment> Segments { get; }
-    /// <summary>Whether both circles have the same continuous boundary.</summary>
+    /// <summary>Whether both nonzero circles have exactly the same center and radius.</summary>
     public bool CoincidentBoundaries { get; }
 }

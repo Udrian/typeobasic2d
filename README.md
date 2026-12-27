@@ -19,7 +19,8 @@ var result = Collision2d.FindIntersection(circle, line);
 
 `Intersects` also reports containment, which can have no boundary crossings.
 `Segments` contains shared straight boundary portions, and
-`CoincidentBoundaries` indicates identical circle boundaries. Points are
+`CoincidentBoundaries` indicates nonzero circles with exactly matching centers and radii;
+distinct concentric or contained circles have no boundary crossings. Points are
 deduplicated using a `1e-8` world-unit tolerance. Lines with equal endpoints and
 circles with zero radius act as points. Segment queries also count separations
 within this tolerance: returned points may represent near contact, and parallel
