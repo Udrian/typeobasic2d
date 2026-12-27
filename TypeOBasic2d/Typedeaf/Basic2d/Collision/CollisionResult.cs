@@ -18,9 +18,9 @@ public sealed class CollisionResult
 
     /// <summary>Whether the closed shapes overlap, including touching and containment.</summary>
     public bool Intersects { get; }
-    /// <summary>Discrete boundary crossings in world coordinates; containment may have none.</summary>
+    /// <summary>Boundary crossings or representative near-contact points in world coordinates; containment may have none.</summary>
     public IReadOnlyList<Vec2> Points { get; }
-    /// <summary>Shared boundary segments in world coordinates.</summary>
+    /// <summary>Shared or approximately coincident boundary segments in world coordinates.</summary>
     public IReadOnlyList<CollisionSegment> Segments { get; }
     /// <summary>Whether both circles have the same continuous boundary.</summary>
     public bool CoincidentBoundaries { get; }

@@ -69,7 +69,7 @@ public static class Collision2d
 
     private static void LineAgainst(Vec2 start, Vec2 end, CollisionShape shape, ResultBuilder result)
     {
-        if (Near(start, end))
+        if (start == end)
         {
             PointAgainst(start, shape, result);
             return;
@@ -145,7 +145,7 @@ public static class Collision2d
     {
         var direction = end - start;
         var length = direction.Length();
-        if (length <= Epsilon)
+        if (length == 0)
         {
             PointAgainst(start, circle, result);
             return;
@@ -161,10 +161,21 @@ public static class Collision2d
         AddAt(projection - height);
         AddAt(projection + height);
 
+        var nearest = ClosestPoint(circle.Center, start, end);
+        var nearestDistance = (nearest - circle.Center).Length();
+        if (nearestDistance > circle.Radius && nearestDistance <= circle.Radius + Epsilon)
+            result.AddPoint(nearest);
+
         void AddAt(double distance)
         {
-            if (distance >= -Epsilon && distance <= length + Epsilon)
-                result.AddPoint(start + unit * Math.Clamp(distance, 0, length));
+            if (distance >= 0 && distance <= length)
+                result.AddPoint(start + unit * distance);
+            else if (distance >= -Epsilon && distance <= length + Epsilon)
+            {
+                var endpoint = distance < 0 ? start : end;
+                if (Math.Abs((endpoint - circle.Center).Length() - circle.Radius) <= Epsilon)
+                    result.AddPoint(endpoint);
+            }
         }
     }
 
@@ -174,8 +185,8 @@ public static class Collision2d
         var cd = d - c;
         var abLength = ab.Length();
         var cdLength = cd.Length();
-        if (abLength <= Epsilon) { if (OnSegment(a, c, d)) result.AddPoint(a); return; }
-        if (cdLength <= Epsilon) { if (OnSegment(c, a, b)) result.AddPoint(c); return; }
+        if (abLength == 0) { if (OnSegment(a, c, d)) result.AddPoint(a); return; }
+        if (cdLength == 0) { if (OnSegment(c, a, b)) result.AddPoint(c); return; }
         var denominator = Cross(ab, cd);
         var offset = c - a;
         if (denominator == 0)
@@ -185,16 +196,43 @@ public static class Collision2d
             var unit = ab / abLength;
             var from = Math.Max(0, Math.Min(Dot(c - a, unit), Dot(d - a, unit)));
             var to = Math.Min(abLength, Math.Max(Dot(c - a, unit), Dot(d - a, unit)));
-            if (from > to + Epsilon) return;
-            if (to - from <= Epsilon) result.AddPoint(a + unit * Math.Clamp((from + to) / 2, 0, abLength));
-            else result.AddSegment(a + unit * from, a + unit * to);
-            return;
+            if (from <= to)
+            {
+                if (to - from <= Epsilon) result.AddPoint(a + unit * ((from + to) / 2));
+                else result.AddSegment(a + unit * from, a + unit * to);
+                return;
+            }
         }
-        var t = Cross(offset, cd) / denominator;
-        var u = Cross(offset, ab) / denominator;
-        if (t >= -Epsilon / abLength && t <= 1 + Epsilon / abLength &&
-            u >= -Epsilon / cdLength && u <= 1 + Epsilon / cdLength)
-            result.AddPoint(a + ab * Math.Clamp(t, 0, 1));
+        else
+        {
+            var t = Cross(offset, cd) / denominator;
+            var u = Cross(offset, ab) / denominator;
+            if (t >= 0 && t <= 1 && u >= 0 && u <= 1)
+            {
+                result.AddPoint(a + ab * t);
+                return;
+            }
+        }
+
+        var closestA = a;
+        var closestB = ClosestPoint(a, c, d);
+        var bestDistance = (closestA - closestB).LengthSquared();
+        Consider(b, ClosestPoint(b, c, d));
+        Consider(ClosestPoint(c, a, b), c);
+        Consider(ClosestPoint(d, a, b), d);
+        if (bestDistance <= Epsilon * Epsilon)
+            result.AddPoint((closestA + closestB) * 0.5);
+
+        void Consider(Vec2 pointA, Vec2 pointB)
+        {
+            var distance = (pointA - pointB).LengthSquared();
+            if (distance < bestDistance)
+            {
+                closestA = pointA;
+                closestB = pointB;
+                bestDistance = distance;
+            }
+        }
     }
 
     private static bool Contains(Vec2[] vertices, Vec2 point)
@@ -212,12 +250,16 @@ public static class Collision2d
 
     private static bool OnSegment(Vec2 point, Vec2 start, Vec2 end)
     {
+        return Near(point, ClosestPoint(point, start, end));
+    }
+
+    private static Vec2 ClosestPoint(Vec2 point, Vec2 start, Vec2 end)
+    {
         var direction = end - start;
-        var length = direction.Length();
-        if (length <= Epsilon) return Near(point, start);
-        var along = Dot(point - start, direction) / length;
-        return along >= -Epsilon && along <= length + Epsilon &&
-            Math.Abs(Cross(point - start, direction)) <= Epsilon * length;
+        var lengthSquared = direction.LengthSquared();
+        if (lengthSquared == 0) return start;
+        var position = Math.Clamp(Dot(point - start, direction) / lengthSquared, 0, 1);
+        return start + direction * position;
     }
 
     private static IEnumerable<CollisionSegment> Edges(Vec2[] vertices)

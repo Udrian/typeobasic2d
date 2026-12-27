@@ -21,7 +21,10 @@ var result = Collision2d.FindIntersection(circle, line);
 `Segments` contains shared straight boundary portions, and
 `CoincidentBoundaries` indicates identical circle boundaries. Points are
 deduplicated using a `1e-8` world-unit tolerance. Lines with equal endpoints and
-circles with zero radius act as points. Polygon vertices must be finite,
+circles with zero radius act as points. Segment queries also count separations
+within this tolerance: returned points may represent near contact, and parallel
+overlaps may be projected onto one segment rather than exactly shared.
+Polygon vertices must be finite,
 distinct, non-self-intersecting and enclose a nonzero area. Drawable, entity,
 mouse and texture adapters are not yet part of this geometry API.
 

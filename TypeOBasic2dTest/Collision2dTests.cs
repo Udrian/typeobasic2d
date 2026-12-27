@@ -72,6 +72,72 @@ public class Collision2dTests
         Assert.InRange(Assert.Single(result.Points).X, 499999999.9, 500000000.1);
     }
 
+    [Theory]
+    [InlineData(0.000000005, true)]
+    [InlineData(0.000000011, false)]
+    public void NearlyParallelSegments_UseDistanceToleranceInBothOrders(double offset, bool intersects)
+    {
+        var a = CollisionShape.Line(new Vec2(0, 0), new Vec2(10, 0));
+        var b = CollisionShape.Line(new Vec2(2, offset), new Vec2(8, offset * 1.1));
+
+        var forward = Collision2d.FindIntersection(a, b);
+        var reverse = Collision2d.FindIntersection(b, a);
+        Assert.Equal(intersects, forward.Intersects);
+        Assert.Equal(intersects, reverse.Intersects);
+        Assert.Equal(intersects, Collision2d.Intersects(a, CollisionShape.Point(new Vec2(2, offset))));
+        if (intersects)
+        {
+            var expected = new Vec2(2, offset / 2);
+            Assert.True(Assert.Single(forward.Points).Distance(expected) < 1e-12);
+            Assert.True(Assert.Single(reverse.Points).Distance(expected) < 1e-12);
+        }
+        else
+        {
+            Assert.Empty(forward.Points);
+            Assert.Empty(reverse.Points);
+        }
+    }
+
+    [Fact]
+    public void SegmentEndpoints_UseEuclideanDistanceForTolerance()
+    {
+        var a = CollisionShape.Line(new Vec2(0, 0), new Vec2(1, 0));
+        var b = CollisionShape.Line(new Vec2(1 + 9e-9, 9e-9), new Vec2(1 + 9e-9, 1));
+        var point = CollisionShape.Point(new Vec2(1 + 9e-9, 9e-9));
+        var circle = CollisionShape.Circle(new Vec2(1 + 9e-9, 9e-9), 0);
+
+        Assert.False(Collision2d.Intersects(a, b));
+        Assert.False(Collision2d.Intersects(b, a));
+        Assert.False(Collision2d.Intersects(point, a));
+        Assert.False(Collision2d.Intersects(a, circle));
+        Assert.False(Collision2d.Intersects(circle, a));
+    }
+
+    [Fact]
+    public void ShortNonzeroSegment_IsNotCollapsedToItsStart()
+    {
+        var line = CollisionShape.Line(Vec2.Zero, new Vec2(9e-9, 0));
+        var point = CollisionShape.Point(new Vec2(18e-9, 0));
+        var circle = CollisionShape.Circle(new Vec2(18e-9, 0), 0);
+        var otherLine = CollisionShape.Line(new Vec2(18e-9, 0), new Vec2(18e-9, 1));
+
+        Assert.True(Collision2d.Intersects(point, line));
+        Assert.True(Collision2d.Intersects(line, circle));
+        Assert.True(Collision2d.Intersects(line, otherLine));
+        Assert.True(Collision2d.Intersects(otherLine, line));
+    }
+
+    [Fact]
+    public void SegmentEndpointNearCircle_UsesEuclideanDistance()
+    {
+        var line = CollisionShape.Line(new Vec2(-1, 1 - 5e-9), new Vec2(-0.00014, 1 - 5e-9));
+        var circle = CollisionShape.Circle(Vec2.Zero, 1);
+
+        Assert.True(Collision2d.Intersects(line, circle));
+        Assert.True(Collision2d.Intersects(circle, line));
+        Assert.Single(Collision2d.FindIntersection(line, circle).Points);
+    }
+
     [Fact]
     public void ConcavePolygon_UsesActualInteriorAndReportsCrossings()
     {
