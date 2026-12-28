@@ -1,50 +1,320 @@
+using System.Collections.Concurrent;
+using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Common;
+using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
+using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
+using TypeOBasic2d.Typedeaf.Basic2d.Entities.Drawables.Primitives;
+using TypeOEngine.Typedeaf.Basic2d;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Collision;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Entities.Drawables;
 
 namespace TypeOBasic2dTest;
 
-public class Collision2dTests
+public class CollisionTestEnvironment : IDisposable
 {
+    public sealed class CollisionTestGame : Game
+    {
+        protected override void Initialize() => base.Initialize();
+        protected override void Cleanup() => base.Cleanup();
+        public override void Update(double dt) { }
+        public override void Draw() { }
+    }
+
+    public sealed class CapturingLogger : Logger
+    {
+        public ConcurrentQueue<(LogLevel Level, string Message)> Messages { get; } = new();
+        public override void Log(LogLevel level, string log) => Messages.Enqueue((level, log));
+        public override void SetOption(ILoggerOption option) { }
+        protected override void Initialize() { }
+        protected override void Cleanup() { }
+    }
+
+    public TypeO Runtime { get; }
+    public Collision2d Collision { get; }
+    public CapturingLogger Logger => (CapturingLogger)Runtime.Context.Logger;
+
+    public CollisionTestEnvironment()
+    {
+        Runtime = Assert.IsType<TypeO>(TypeO.Create<CollisionTestGame>("collision-test")
+            .LoadModule<Basic2dModule>()
+            .SetLogger<CapturingLogger>(new DefaultLoggerOption()));
+        Runtime.Context.Game.RunSynchronously = false;
+        Runtime.Start();
+        Collision = Runtime.Context.GetService<Collision2d>();
+        Assert.NotNull(Collision);
+    }
+
+    public T Initialize<T>(T drawable) where T : Drawable2d
+    {
+        Runtime.Context.InitializeObject(drawable);
+        return drawable;
+    }
+
+    public void Dispose()
+    {
+        Runtime.Context.Exit();
+        Runtime.Context.Cleanup();
+    }
+}
+
+public class Collision2dTests : IClassFixture<CollisionTestEnvironment>
+{
+    private readonly CollisionTestEnvironment Environment;
+    private Collision2d Collision => Environment.Collision;
+
+    public Collision2dTests(CollisionTestEnvironment environment) => Environment = environment;
+
+    private sealed class CollisionConsumer : TypeOObject
+    {
+        [TypeOInject]
+        public Collision2d Collision { get; private set; }
+        protected override void Initialize() { }
+        protected override void Cleanup() { }
+    }
+
+    private class DrawableWithoutCollision : Drawable2d
+    {
+        public override void Draw(ICanvas canvas) { }
+        protected override void Initialize() { }
+        protected override void Cleanup() { }
+    }
+
+    private sealed class DrawableWithCollision : DrawableWithoutCollision
+    {
+        [TypeOInject]
+        private Collision2d Collision { get; set; }
+        public override CollisionShape GetCollisionShape() => Collision.Circle(Vec2.Zero, 1);
+    }
+
+    [Fact]
+    public void CollisionService_IsRegisteredAndInjectedIntoTypeOObjects()
+    {
+        var consumer = new CollisionConsumer();
+        Environment.Runtime.Context.InitializeObject(consumer);
+
+        Assert.Same(Collision, consumer.Collision);
+        Assert.Same(Environment.Runtime.Context, Collision.OwningContext);
+        Assert.True(Collision.Initialized);
+        Assert.True(consumer.Collision.Intersects(consumer.Collision.Point(Vec2.Zero), consumer.Collision.Circle(Vec2.Zero, 1)));
+    }
+
+    [Fact]
+    public void EmptyShape_DoesNotIntersectAnyShapeInEitherOrder()
+    {
+        var shapes = new[]
+        {
+            CollisionShape.Empty,
+            Collision.Point(Vec2.Zero),
+            Collision.Line(new Vec2(-1, 0), new Vec2(1, 0)),
+            Collision.Circle(Vec2.Zero, 1),
+            Collision.Triangle(new Vec2(-1, -1), new Vec2(1, -1), new Vec2(0, 1)),
+            Collision.Box(new Vec2(-1, -1), new Vec2(1, 1)),
+            Collision.Polygon(new[] { new Vec2(-1, -1), new Vec2(1, -1), new Vec2(0, 1) })
+        };
+        foreach (var shape in shapes)
+        {
+            foreach (var result in new[]
+            {
+                Collision.FindIntersection(CollisionShape.Empty, shape),
+                Collision.FindIntersection(shape, CollisionShape.Empty)
+            })
+            {
+                Assert.False(result.Intersects);
+                Assert.Empty(result.Points);
+                Assert.Empty(result.Segments);
+                Assert.False(result.CoincidentBoundaries);
+            }
+        }
+    }
+
+    [Fact]
+    public void DrawableCollisionShape_DefaultIsEmptyAndCanBeOverridden()
+    {
+        Drawable2d defaultDrawable = Environment.Initialize(new DrawableWithoutCollision());
+        Drawable2d customDrawable = Environment.Initialize(new DrawableWithCollision());
+        var point = Collision.Point(Vec2.Zero);
+
+        Assert.False(Collision.Intersects(defaultDrawable.GetCollisionShape(), point));
+        Assert.True(Collision.Intersects(customDrawable.GetCollisionShape(), point));
+    }
+
+    [Fact]
+    public void RectangleCollision_UsesWorldTransformAndReturnsSnapshot()
+    {
+        var drawable = Environment.Initialize(new DrawableRectangle
+        {
+            Position = new Vec2(10, 20),
+            Size = new Vec2(4, 2),
+            Origin = new Vec2(0.5, 0.5),
+            Scale = new Vec2(-1, 1),
+            Rotation = 90,
+            Filled = false
+        });
+        var shape = drawable.GetCollisionShape();
+        var inside = Collision.Point(new Vec2(10, 21.5));
+        var outside = Collision.Point(new Vec2(11.5, 20));
+        Assert.True(Collision.Intersects(shape, inside));
+        Assert.False(Collision.Intersects(shape, outside));
+
+        drawable.Position = new Vec2(110, 20);
+        Assert.True(Collision.Intersects(shape, inside));
+        Assert.False(Collision.Intersects(drawable.GetCollisionShape(), inside));
+        Assert.True(Collision.Intersects(drawable.GetCollisionShape(), Collision.Point(new Vec2(110, 21.5))));
+    }
+
+    [Fact]
+    public void TriangleCollision_UsesTriangleRatherThanBoundingBox()
+    {
+        var drawable = Environment.Initialize(new DrawableTriangle
+        {
+            Position = new Vec2(10, 20),
+            Size = new Vec2(10, 10),
+            Filled = false
+        });
+        var shape = drawable.GetCollisionShape();
+
+        Assert.True(Collision.Intersects(shape, Collision.Point(new Vec2(15, 25))));
+        Assert.False(Collision.Intersects(shape, Collision.Point(new Vec2(11, 21))));
+    }
+
+    [Fact]
+    public void CircleCollision_UsesRenderedBoundsAndReturnsSnapshot()
+    {
+        var drawable = Environment.Initialize(new DrawableCircle
+        {
+            Position = new Vec2(10, 20),
+            Size = new Vec2(8, 4),
+            Rotation = 90,
+            Filled = false
+        });
+        var shape = drawable.GetCollisionShape();
+        var center = Collision.Point(new Vec2(8, 24));
+        var crossing = Collision.FindIntersection(shape, Collision.Line(new Vec2(5, 24), new Vec2(11, 24)));
+
+        Assert.True(Collision.Intersects(shape, center));
+        Assert.False(Collision.Intersects(shape, Collision.Point(new Vec2(10.1, 24))));
+        Assert.Equal(2, crossing.Points.Count);
+        Assert.Contains(crossing.Points, point => point.Distance(new Vec2(6, 24)) < 1e-6);
+        Assert.Contains(crossing.Points, point => point.Distance(new Vec2(10, 24)) < 1e-6);
+
+        drawable.Position = new Vec2(100, 100);
+        Assert.True(Collision.Intersects(shape, center));
+        Assert.False(Collision.Intersects(drawable.GetCollisionShape(), center));
+    }
+
+    [Fact]
+    public void CircleCollision_UsesRendererPolygonRatherThanAnalyticCircle()
+    {
+        var drawable = Environment.Initialize(new DrawableCircle { Size = new Vec2(10, 10) });
+        var angle = Math.PI / 64;
+        var nearCurve = new Vec2(5 + 4.999 * Math.Cos(angle), 5 + 4.999 * Math.Sin(angle));
+
+        Assert.False(Collision.Intersects(drawable.GetCollisionShape(), Collision.Point(nearCurve)));
+        Assert.True(Collision.Intersects(Collision.Circle(new Vec2(5, 5), 5), Collision.Point(nearCurve)));
+    }
+
+    [Fact]
+    public void CircleCollision_UsesRotatedBoundingBoxEvenWhenLocalSizeCollapses()
+    {
+        var drawable = Environment.Initialize(new DrawableCircle { Size = new Vec2(10, 0) });
+        Assert.Same(CollisionShape.Empty, drawable.GetCollisionShape());
+
+        drawable.Rotation = 45;
+        var bounds = drawable.BoundingBox;
+        var center = bounds.Pos + bounds.Size / 2;
+        Assert.True(Collision.Intersects(drawable.GetCollisionShape(), Collision.Point(center)));
+    }
+
+    [Fact]
+    public void DrawableCollisionShapes_ReportTheirBoundaryIntersections()
+    {
+        var rectangle = Environment.Initialize(new DrawableRectangle { Size = new Vec2(4, 4) });
+        var triangle = Environment.Initialize(new DrawableTriangle { Position = new Vec2(2, 1), Size = new Vec2(4, 4) });
+
+        var result = Collision.FindIntersection(rectangle.GetCollisionShape(), triangle.GetCollisionShape());
+
+        Assert.True(result.Intersects);
+        Assert.Equal(2, result.Points.Count);
+        Assert.Contains(new Vec2(4, 1), result.Points);
+        Assert.Contains(new Vec2(2.5, 4), result.Points);
+    }
+
+    [Fact]
+    public void PolygonCollision_UsesNormalizedConcaveVertices()
+    {
+        var drawable = Environment.Initialize(new DrawablePolygon
+        {
+            Position = new Vec2(30, 50),
+            Origin = new Vec2(0.5, 0.5),
+            Scale = new Vec2(2, 1),
+            Points = new List<PolygonPoint>
+            {
+                new(new Vec2(-10, -10)), new(new Vec2(-6, -10)), new(new Vec2(-6, -9)),
+                new(new Vec2(-9, -9)), new(new Vec2(-9, -6)), new(new Vec2(-10, -6))
+            }
+        });
+        var shape = drawable.GetCollisionShape();
+
+        Assert.True(Collision.Intersects(shape, Collision.Point(new Vec2(27, 50))));
+        Assert.False(Collision.Intersects(shape, Collision.Point(new Vec2(30, 50))));
+        var result = Collision.FindIntersection(shape, Collision.Line(new Vec2(25, 50), new Vec2(31, 50)));
+        Assert.Contains(new Vec2(26, 50), result.Points);
+        Assert.Contains(new Vec2(28, 50), result.Points);
+    }
+
+    [Fact]
+    public void ZeroSizedOrScaledDrawables_HaveEmptyCollisionShapes()
+    {
+        var rectangle = Environment.Initialize(new DrawableRectangle());
+        var triangle = Environment.Initialize(new DrawableTriangle { Size = new Vec2(5, 5), Scale = new Vec2(0, 1) });
+        var polygon = Environment.Initialize(new DrawablePolygon { Scale = new Vec2(1, 0) });
+
+        foreach (var drawable in new Drawable2d[] { rectangle, triangle, polygon })
+            Assert.False(Collision.Intersects(drawable.GetCollisionShape(), Collision.Point(Vec2.Zero)));
+    }
+
     [Fact]
     public void ShapePairs_OverlapAndSeparate_InEitherOrder()
     {
         var shapes = new[]
         {
-            CollisionShape.Point(new Vec2(0, 0)),
-            CollisionShape.Line(new Vec2(-1, 0), new Vec2(1, 0)),
-            CollisionShape.Circle(new Vec2(0, 0), 1),
-            CollisionShape.Triangle(new Vec2(-2, -1), new Vec2(2, -1), new Vec2(0, 2)),
-            CollisionShape.Box(new Vec2(-1, -1), new Vec2(1, 1)),
-            CollisionShape.Polygon(new[] { new Vec2(-2, -2), new Vec2(2, -2), new Vec2(2, 0), new Vec2(0, 0), new Vec2(0, 2), new Vec2(-2, 2) })
+            Collision.Point(new Vec2(0, 0)),
+            Collision.Line(new Vec2(-1, 0), new Vec2(1, 0)),
+            Collision.Circle(new Vec2(0, 0), 1),
+            Collision.Triangle(new Vec2(-2, -1), new Vec2(2, -1), new Vec2(0, 2)),
+            Collision.Box(new Vec2(-1, -1), new Vec2(1, 1)),
+            Collision.Polygon(new[] { new Vec2(-2, -2), new Vec2(2, -2), new Vec2(2, 0), new Vec2(0, 0), new Vec2(0, 2), new Vec2(-2, 2) })
         };
-        var distant = CollisionShape.Box(new Vec2(20, 20), new Vec2(30, 30));
+        var distant = Collision.Box(new Vec2(20, 20), new Vec2(30, 30));
         foreach (var first in shapes)
         {
             foreach (var second in shapes)
             {
-                Assert.True(Collision2d.Intersects(first, second));
-                Assert.True(Collision2d.Intersects(second, first));
+                Assert.True(Collision.Intersects(first, second));
+                Assert.True(Collision.Intersects(second, first));
             }
-            Assert.False(Collision2d.Intersects(first, distant));
-            Assert.False(Collision2d.Intersects(distant, first));
+            Assert.False(Collision.Intersects(first, distant));
+            Assert.False(Collision.Intersects(distant, first));
         }
     }
 
     [Fact]
     public void CircleIntersection_ReturnsCrossingsAndHandlesTangencyContainmentAndCoincidence()
     {
-        var circle = CollisionShape.Circle(new Vec2(0, 0), 5);
-        var crossing = Collision2d.FindIntersection(circle, CollisionShape.Circle(new Vec2(8, 0), 5));
+        var circle = Collision.Circle(new Vec2(0, 0), 5);
+        var crossing = Collision.FindIntersection(circle, Collision.Circle(new Vec2(8, 0), 5));
         Assert.True(crossing.Intersects);
         Assert.Equal(2, crossing.Points.Count);
         Assert.Contains(crossing.Points, p => p.Distance(new Vec2(4, 3)) < 1e-8);
         Assert.Contains(crossing.Points, p => p.Distance(new Vec2(4, -3)) < 1e-8);
-        Assert.Single(Collision2d.FindIntersection(circle, CollisionShape.Circle(new Vec2(10, 0), 5)).Points);
-        var contained = Collision2d.FindIntersection(circle, CollisionShape.Circle(new Vec2(0, 0), 2));
+        Assert.Single(Collision.FindIntersection(circle, Collision.Circle(new Vec2(10, 0), 5)).Points);
+        var contained = Collision.FindIntersection(circle, Collision.Circle(new Vec2(0, 0), 2));
         Assert.True(contained.Intersects);
         Assert.Empty(contained.Points);
         Assert.False(contained.CoincidentBoundaries);
-        Assert.True(Collision2d.FindIntersection(circle, CollisionShape.Circle(new Vec2(0, 0), 5)).CoincidentBoundaries);
+        Assert.True(Collision.FindIntersection(circle, Collision.Circle(new Vec2(0, 0), 5)).CoincidentBoundaries);
     }
 
     [Theory]
@@ -55,11 +325,11 @@ public class Collision2dTests
     {
         var firstCenter = Vec2.Zero;
         var secondCenter = new Vec2(separation, 0);
-        var a = CollisionShape.Circle(firstCenter, 1);
-        var b = CollisionShape.Circle(secondCenter, secondRadius);
+        var a = Collision.Circle(firstCenter, 1);
+        var b = Collision.Circle(secondCenter, secondRadius);
         var expectedX = separation * 0.5 + (1 - secondRadius) / separation * (0.5 + secondRadius * 0.5);
 
-        foreach (var result in new[] { Collision2d.FindIntersection(a, b), Collision2d.FindIntersection(b, a) })
+        foreach (var result in new[] { Collision.FindIntersection(a, b), Collision.FindIntersection(b, a) })
         {
             Assert.True(result.Intersects);
             Assert.False(result.CoincidentBoundaries);
@@ -78,10 +348,10 @@ public class Collision2dTests
     [Fact]
     public void ConcentricCirclesWithDistinctRadii_AreContainedNotCoincident()
     {
-        var a = CollisionShape.Circle(Vec2.Zero, 1);
-        var b = CollisionShape.Circle(Vec2.Zero, 1 - 5e-9);
+        var a = Collision.Circle(Vec2.Zero, 1);
+        var b = Collision.Circle(Vec2.Zero, 1 - 5e-9);
 
-        foreach (var result in new[] { Collision2d.FindIntersection(a, b), Collision2d.FindIntersection(b, a) })
+        foreach (var result in new[] { Collision.FindIntersection(a, b), Collision.FindIntersection(b, a) })
         {
             Assert.True(result.Intersects);
             Assert.False(result.CoincidentBoundaries);
@@ -92,10 +362,10 @@ public class Collision2dTests
     [Fact]
     public void CloseContainedCircles_DoNotReportBoundaryCrossings()
     {
-        var a = CollisionShape.Circle(Vec2.Zero, 1);
-        var b = CollisionShape.Circle(new Vec2(1e-9, 0), 1 - 5e-9);
+        var a = Collision.Circle(Vec2.Zero, 1);
+        var b = Collision.Circle(new Vec2(1e-9, 0), 1 - 5e-9);
 
-        foreach (var result in new[] { Collision2d.FindIntersection(a, b), Collision2d.FindIntersection(b, a) })
+        foreach (var result in new[] { Collision.FindIntersection(a, b), Collision.FindIntersection(b, a) })
         {
             Assert.True(result.Intersects);
             Assert.False(result.CoincidentBoundaries);
@@ -106,10 +376,10 @@ public class Collision2dTests
     [Fact]
     public void InternallyTangentCircles_ReportOneBoundaryPointInBothOrders()
     {
-        var a = CollisionShape.Circle(Vec2.Zero, 5);
-        var b = CollisionShape.Circle(new Vec2(2, 0), 3);
+        var a = Collision.Circle(Vec2.Zero, 5);
+        var b = Collision.Circle(new Vec2(2, 0), 3);
 
-        foreach (var result in new[] { Collision2d.FindIntersection(a, b), Collision2d.FindIntersection(b, a) })
+        foreach (var result in new[] { Collision.FindIntersection(a, b), Collision.FindIntersection(b, a) })
         {
             Assert.True(result.Intersects);
             Assert.False(result.CoincidentBoundaries);
@@ -121,10 +391,10 @@ public class Collision2dTests
     public void CloseInternallyTangentCircles_ReportOneBoundaryPoint()
     {
         var radius = 1 - 5e-9;
-        var a = CollisionShape.Circle(Vec2.Zero, 1);
-        var b = CollisionShape.Circle(new Vec2(1 - radius, 0), radius);
+        var a = Collision.Circle(Vec2.Zero, 1);
+        var b = Collision.Circle(new Vec2(1 - radius, 0), radius);
 
-        foreach (var result in new[] { Collision2d.FindIntersection(a, b), Collision2d.FindIntersection(b, a) })
+        foreach (var result in new[] { Collision.FindIntersection(a, b), Collision.FindIntersection(b, a) })
         {
             Assert.False(result.CoincidentBoundaries);
             Assert.True(Assert.Single(result.Points).Distance(new Vec2(1, 0)) < 1e-12);
@@ -136,10 +406,10 @@ public class Collision2dTests
     [InlineData(2e-8, false)]
     public void ExternallySeparatedCircles_RespectContactTolerance(double gap, bool intersects)
     {
-        var a = CollisionShape.Circle(Vec2.Zero, 1);
-        var b = CollisionShape.Circle(new Vec2(2 + gap, 0), 1);
+        var a = Collision.Circle(Vec2.Zero, 1);
+        var b = Collision.Circle(new Vec2(2 + gap, 0), 1);
 
-        foreach (var result in new[] { Collision2d.FindIntersection(a, b), Collision2d.FindIntersection(b, a) })
+        foreach (var result in new[] { Collision.FindIntersection(a, b), Collision.FindIntersection(b, a) })
         {
             Assert.Equal(intersects, result.Intersects);
             Assert.False(result.CoincidentBoundaries);
@@ -153,14 +423,14 @@ public class Collision2dTests
     [Fact]
     public void CollinearSegments_ReturnSharedSegmentOrSingleTouch()
     {
-        var line = CollisionShape.Line(new Vec2(0, 0), new Vec2(5, 0));
-        var overlap = Collision2d.FindIntersection(line, CollisionShape.Line(new Vec2(8, 0), new Vec2(2, 0)));
+        var line = Collision.Line(new Vec2(0, 0), new Vec2(5, 0));
+        var overlap = Collision.FindIntersection(line, Collision.Line(new Vec2(8, 0), new Vec2(2, 0)));
         Assert.True(overlap.Intersects);
         var segment = Assert.Single(overlap.Segments);
         Assert.Equal(new Vec2(2, 0), segment.Start);
         Assert.Equal(new Vec2(5, 0), segment.End);
-        Assert.Single(Collision2d.FindIntersection(line, CollisionShape.Line(new Vec2(5, 0), new Vec2(8, 0))).Points);
-        Assert.False(Collision2d.Intersects(line, CollisionShape.Line(new Vec2(6, 0), new Vec2(8, 0))));
+        Assert.Single(Collision.FindIntersection(line, Collision.Line(new Vec2(5, 0), new Vec2(8, 0))).Points);
+        Assert.False(Collision.Intersects(line, Collision.Line(new Vec2(6, 0), new Vec2(8, 0))));
     }
 
     [Theory]
@@ -168,9 +438,9 @@ public class Collision2dTests
     [InlineData(0.0000005)]
     public void NearlyParallelLongSegments_DoNotMissCrossing(double offset)
     {
-        var a = CollisionShape.Line(new Vec2(0, 0), new Vec2(1e9, 0));
-        var b = CollisionShape.Line(new Vec2(0, -offset), new Vec2(1e9, offset));
-        var result = Collision2d.FindIntersection(a, b);
+        var a = Collision.Line(new Vec2(0, 0), new Vec2(1e9, 0));
+        var b = Collision.Line(new Vec2(0, -offset), new Vec2(1e9, offset));
+        var result = Collision.FindIntersection(a, b);
         Assert.True(result.Intersects);
         Assert.InRange(Assert.Single(result.Points).X, 499999999.9, 500000000.1);
     }
@@ -180,14 +450,14 @@ public class Collision2dTests
     [InlineData(0.000000011, false)]
     public void NearlyParallelSegments_UseDistanceToleranceInBothOrders(double offset, bool intersects)
     {
-        var a = CollisionShape.Line(new Vec2(0, 0), new Vec2(10, 0));
-        var b = CollisionShape.Line(new Vec2(2, offset), new Vec2(8, offset * 1.1));
+        var a = Collision.Line(new Vec2(0, 0), new Vec2(10, 0));
+        var b = Collision.Line(new Vec2(2, offset), new Vec2(8, offset * 1.1));
 
-        var forward = Collision2d.FindIntersection(a, b);
-        var reverse = Collision2d.FindIntersection(b, a);
+        var forward = Collision.FindIntersection(a, b);
+        var reverse = Collision.FindIntersection(b, a);
         Assert.Equal(intersects, forward.Intersects);
         Assert.Equal(intersects, reverse.Intersects);
-        Assert.Equal(intersects, Collision2d.Intersects(a, CollisionShape.Point(new Vec2(2, offset))));
+        Assert.Equal(intersects, Collision.Intersects(a, Collision.Point(new Vec2(2, offset))));
         if (intersects)
         {
             var expected = new Vec2(2, offset / 2);
@@ -204,54 +474,54 @@ public class Collision2dTests
     [Fact]
     public void SegmentEndpoints_UseEuclideanDistanceForTolerance()
     {
-        var a = CollisionShape.Line(new Vec2(0, 0), new Vec2(1, 0));
-        var b = CollisionShape.Line(new Vec2(1 + 9e-9, 9e-9), new Vec2(1 + 9e-9, 1));
-        var point = CollisionShape.Point(new Vec2(1 + 9e-9, 9e-9));
-        var circle = CollisionShape.Circle(new Vec2(1 + 9e-9, 9e-9), 0);
+        var a = Collision.Line(new Vec2(0, 0), new Vec2(1, 0));
+        var b = Collision.Line(new Vec2(1 + 9e-9, 9e-9), new Vec2(1 + 9e-9, 1));
+        var point = Collision.Point(new Vec2(1 + 9e-9, 9e-9));
+        var circle = Collision.Circle(new Vec2(1 + 9e-9, 9e-9), 0);
 
-        Assert.False(Collision2d.Intersects(a, b));
-        Assert.False(Collision2d.Intersects(b, a));
-        Assert.False(Collision2d.Intersects(point, a));
-        Assert.False(Collision2d.Intersects(a, circle));
-        Assert.False(Collision2d.Intersects(circle, a));
+        Assert.False(Collision.Intersects(a, b));
+        Assert.False(Collision.Intersects(b, a));
+        Assert.False(Collision.Intersects(point, a));
+        Assert.False(Collision.Intersects(a, circle));
+        Assert.False(Collision.Intersects(circle, a));
     }
 
     [Fact]
     public void ShortNonzeroSegment_IsNotCollapsedToItsStart()
     {
-        var line = CollisionShape.Line(Vec2.Zero, new Vec2(9e-9, 0));
-        var point = CollisionShape.Point(new Vec2(18e-9, 0));
-        var circle = CollisionShape.Circle(new Vec2(18e-9, 0), 0);
-        var otherLine = CollisionShape.Line(new Vec2(18e-9, 0), new Vec2(18e-9, 1));
+        var line = Collision.Line(Vec2.Zero, new Vec2(9e-9, 0));
+        var point = Collision.Point(new Vec2(18e-9, 0));
+        var circle = Collision.Circle(new Vec2(18e-9, 0), 0);
+        var otherLine = Collision.Line(new Vec2(18e-9, 0), new Vec2(18e-9, 1));
 
-        Assert.True(Collision2d.Intersects(point, line));
-        Assert.True(Collision2d.Intersects(line, circle));
-        Assert.True(Collision2d.Intersects(line, otherLine));
-        Assert.True(Collision2d.Intersects(otherLine, line));
+        Assert.True(Collision.Intersects(point, line));
+        Assert.True(Collision.Intersects(line, circle));
+        Assert.True(Collision.Intersects(line, otherLine));
+        Assert.True(Collision.Intersects(otherLine, line));
     }
 
     [Fact]
     public void SegmentEndpointNearCircle_UsesEuclideanDistance()
     {
-        var line = CollisionShape.Line(new Vec2(-1, 1 - 5e-9), new Vec2(-0.00014, 1 - 5e-9));
-        var circle = CollisionShape.Circle(Vec2.Zero, 1);
+        var line = Collision.Line(new Vec2(-1, 1 - 5e-9), new Vec2(-0.00014, 1 - 5e-9));
+        var circle = Collision.Circle(Vec2.Zero, 1);
 
-        Assert.True(Collision2d.Intersects(line, circle));
-        Assert.True(Collision2d.Intersects(circle, line));
-        Assert.Single(Collision2d.FindIntersection(line, circle).Points);
+        Assert.True(Collision.Intersects(line, circle));
+        Assert.True(Collision.Intersects(circle, line));
+        Assert.Single(Collision.FindIntersection(line, circle).Points);
     }
 
     [Fact]
     public void ConcavePolygon_UsesActualInteriorAndReportsCrossings()
     {
-        var polygon = CollisionShape.Polygon(new[]
+        var polygon = Collision.Polygon(new[]
         {
             new Vec2(0, 0), new Vec2(4, 0), new Vec2(4, 1),
             new Vec2(1, 1), new Vec2(1, 4), new Vec2(0, 4)
         });
-        Assert.False(Collision2d.Intersects(polygon, CollisionShape.Point(new Vec2(2, 2))));
-        Assert.True(Collision2d.Intersects(polygon, CollisionShape.Point(new Vec2(0.5, 2))));
-        var result = Collision2d.FindIntersection(polygon, CollisionShape.Line(new Vec2(-1, 2), new Vec2(3, 2)));
+        Assert.False(Collision.Intersects(polygon, Collision.Point(new Vec2(2, 2))));
+        Assert.True(Collision.Intersects(polygon, Collision.Point(new Vec2(0.5, 2))));
+        var result = Collision.FindIntersection(polygon, Collision.Line(new Vec2(-1, 2), new Vec2(3, 2)));
         Assert.Equal(2, result.Points.Count);
         Assert.Contains(new Vec2(0, 2), result.Points);
         Assert.Contains(new Vec2(1, 2), result.Points);
@@ -260,36 +530,36 @@ public class Collision2dTests
     [Fact]
     public void CircleAndPolygon_ContainmentCrossingAndTangency()
     {
-        var box = CollisionShape.Box(new Vec2(0, 0), new Vec2(10, 10));
-        var contained = Collision2d.FindIntersection(box, CollisionShape.Circle(new Vec2(5, 5), 1));
+        var box = Collision.Box(new Vec2(0, 0), new Vec2(10, 10));
+        var contained = Collision.FindIntersection(box, Collision.Circle(new Vec2(5, 5), 1));
         Assert.True(contained.Intersects);
         Assert.Empty(contained.Points);
-        var crossing = Collision2d.FindIntersection(box, CollisionShape.Circle(new Vec2(0, 5), 2));
+        var crossing = Collision.FindIntersection(box, Collision.Circle(new Vec2(0, 5), 2));
         Assert.Equal(2, crossing.Points.Count);
-        var tangent = Collision2d.FindIntersection(box, CollisionShape.Circle(new Vec2(-2, 5), 2));
+        var tangent = Collision.FindIntersection(box, Collision.Circle(new Vec2(-2, 5), 2));
         Assert.Equal(new Vec2(0, 5), Assert.Single(tangent.Points));
     }
 
     [Fact]
     public void SmallCircle_DoesNotIntersectDistantLine()
     {
-        var circle = CollisionShape.Circle(Vec2.Zero, 0.000001);
-        var line = CollisionShape.Line(new Vec2(-1, 0.0001), new Vec2(1, 0.0001));
-        Assert.False(Collision2d.Intersects(circle, line));
-        Assert.False(Collision2d.Intersects(line, circle));
+        var circle = Collision.Circle(Vec2.Zero, 0.000001);
+        var line = Collision.Line(new Vec2(-1, 0.0001), new Vec2(1, 0.0001));
+        Assert.False(Collision.Intersects(circle, line));
+        Assert.False(Collision.Intersects(line, circle));
     }
 
     [Fact]
     public void Polygons_ReportSharedEdgesAndContainment()
     {
-        var box = CollisionShape.Box(new Vec2(0, 0), new Vec2(4, 4));
-        var adjacent = CollisionShape.Box(new Vec2(4, 1), new Vec2(6, 3));
-        var result = Collision2d.FindIntersection(box, adjacent);
+        var box = Collision.Box(new Vec2(0, 0), new Vec2(4, 4));
+        var adjacent = Collision.Box(new Vec2(4, 1), new Vec2(6, 3));
+        var result = Collision.FindIntersection(box, adjacent);
         Assert.True(result.Intersects);
         var edge = Assert.Single(result.Segments);
         Assert.True((edge.Start == new Vec2(4, 1) && edge.End == new Vec2(4, 3)) ||
                     (edge.Start == new Vec2(4, 3) && edge.End == new Vec2(4, 1)));
-        var contained = Collision2d.FindIntersection(box, CollisionShape.Box(new Vec2(1, 1), new Vec2(2, 2)));
+        var contained = Collision.FindIntersection(box, Collision.Box(new Vec2(1, 1), new Vec2(2, 2)));
         Assert.True(contained.Intersects);
         Assert.Empty(contained.Points);
         Assert.Empty(contained.Segments);
@@ -298,24 +568,130 @@ public class Collision2dTests
     [Fact]
     public void DegenerateLineAndCircle_ArePoints()
     {
-        var line = CollisionShape.Line(new Vec2(1, 1), new Vec2(1, 1));
-        var circle = CollisionShape.Circle(new Vec2(1, 1), 0);
-        Assert.True(Collision2d.Intersects(line, circle));
-        Assert.True(Collision2d.Intersects(circle, line));
-        Assert.False(Collision2d.Intersects(circle, CollisionShape.Point(new Vec2(2, 1))));
+        var line = Collision.Line(new Vec2(1, 1), new Vec2(1, 1));
+        var circle = Collision.Circle(new Vec2(1, 1), 0);
+        Assert.True(Collision.Intersects(line, circle));
+        Assert.True(Collision.Intersects(circle, line));
+        Assert.False(Collision.Intersects(circle, Collision.Point(new Vec2(2, 1))));
     }
 
     [Fact]
-    public void Polygon_RejectsInvalidInputsAndCopiesVertices()
+    public void Polygon_CopiesVertices()
     {
-        Assert.Throws<ArgumentException>(() => CollisionShape.Triangle(new Vec2(0, 0), new Vec2(1, 0), new Vec2(2, 0)));
-        Assert.Throws<ArgumentException>(() => CollisionShape.Polygon(new[] { new Vec2(0, 0), new Vec2(2, 0), new Vec2(1, 0), new Vec2(1, 1), new Vec2(0, 1) }));
-        Assert.Throws<ArgumentException>(() => CollisionShape.Polygon(new[] { new Vec2(0, 0), new Vec2(3, 2), new Vec2(0, 3), new Vec2(2, 0) }));
-        Assert.Throws<ArgumentOutOfRangeException>(() => CollisionShape.Circle(Vec2.Zero, -1));
-        Assert.Throws<ArgumentException>(() => CollisionShape.Point(new Vec2(double.NaN, 0)));
         var vertices = new[] { new Vec2(0, 0), new Vec2(2, 0), new Vec2(0, 2) };
-        var triangle = CollisionShape.Polygon(vertices);
+        var triangle = Collision.Polygon(vertices);
         vertices[0] = new Vec2(100, 100);
-        Assert.True(Collision2d.Intersects(triangle, CollisionShape.Point(new Vec2(0.5, 0.5))));
+        Assert.True(Collision.Intersects(triangle, Collision.Point(new Vec2(0.5, 0.5))));
+    }
+}
+
+public class CollisionWarningTests : IClassFixture<CollisionTestEnvironment>
+{
+    private readonly CollisionTestEnvironment Environment;
+    private Collision2d Collision => Environment.Collision;
+
+    public CollisionWarningTests(CollisionTestEnvironment environment) => Environment = environment;
+
+    [Fact]
+    public void InvalidShapeFactories_ReturnEmptyAndLogWarnings()
+    {
+        AssertInvalid(() => Collision.Point(new Vec2(double.NaN, 0)), "position");
+        AssertInvalid(() => Collision.Line(Vec2.Zero, new Vec2(double.PositiveInfinity, 0)), "end");
+        AssertInvalid(() => Collision.Circle(Vec2.Zero, -1), "radius");
+        AssertInvalid(() => Collision.Circle(Vec2.Zero, double.NaN), "radius");
+        AssertInvalid(() => Collision.Circle(new Vec2(double.NaN, 0), 1), "center");
+        AssertInvalid(() => Collision.Box(Vec2.Zero, new Vec2(double.NaN, 0)), "cornerB");
+        AssertInvalid(() => Collision.Box(Vec2.Zero, new Vec2(0, 1)), "polygon");
+        AssertInvalid(() => Collision.Triangle(Vec2.Zero, new Vec2(1, 0), new Vec2(2, 0)), "polygon");
+        AssertInvalid(() => Collision.Polygon(null), "polygon");
+        AssertInvalid(() => Collision.Polygon(new[] { Vec2.Zero, new Vec2(1, 0) }), "polygon");
+        AssertInvalid(() => Collision.Polygon(new[] { Vec2.Zero, Vec2.Zero, new Vec2(0, 1) }), "polygon");
+        AssertInvalid(() => Collision.Polygon(new[] { Vec2.Zero, new Vec2(3, 2), new Vec2(0, 3), new Vec2(2, 0) }), "polygon");
+        AssertInvalid(() => Collision.Polygon(new[] { Vec2.Zero, new Vec2(double.NaN, 0), new Vec2(0, 1) }), "polygon");
+
+        void AssertInvalid(Func<CollisionShape> create, string expected)
+        {
+            Environment.Logger.Messages.Clear();
+            Assert.Same(CollisionShape.Empty, create());
+            var warning = Assert.Single(Environment.Logger.Messages);
+            Assert.Equal(LogLevel.Warning, warning.Level);
+            Assert.Contains(expected, warning.Message, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public void InvalidShape_LogsOnlyToTheOwningContext()
+    {
+        using var other = new CollisionTestEnvironment();
+        Environment.Logger.Messages.Clear();
+        other.Logger.Messages.Clear();
+
+        Assert.Same(CollisionShape.Empty, Collision.Circle(Vec2.Zero, -1));
+
+        Assert.Equal(LogLevel.Warning, Assert.Single(Environment.Logger.Messages).Level);
+        Assert.Empty(other.Logger.Messages);
+    }
+
+    [Fact]
+    public void InvalidCircleDrawable_LogsWarningAndReturnsEmpty()
+    {
+        var drawable = Environment.Initialize(new DrawableCircle { Size = new Vec2(double.NaN, 10) });
+        Environment.Logger.Messages.Clear();
+
+        Assert.Same(CollisionShape.Empty, drawable.GetCollisionShape());
+        var warning = Assert.Single(Environment.Logger.Messages);
+        Assert.Equal(LogLevel.Warning, warning.Level);
+    }
+
+    [Fact]
+    public void NullIntersectionArguments_ReturnNoIntersectionAndLogWarnings()
+    {
+        foreach (var firstIsNull in new[] { true, false })
+        {
+            Environment.Logger.Messages.Clear();
+            var result = firstIsNull
+                ? Collision.FindIntersection(null, CollisionShape.Empty)
+                : Collision.FindIntersection(CollisionShape.Empty, null);
+            Assert.False(result.Intersects);
+            Assert.Empty(result.Points);
+            Assert.Empty(result.Segments);
+            Assert.False(result.CoincidentBoundaries);
+            var warning = Assert.Single(Environment.Logger.Messages);
+            Assert.Equal(LogLevel.Warning, warning.Level);
+            Assert.Contains("null", warning.Message, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public void MalformedPolygon_LogsWarningEvenWithSingularTransform()
+    {
+        var drawable = Environment.Initialize(new DrawablePolygon { Points = null });
+        Environment.Logger.Messages.Clear();
+        Assert.Same(CollisionShape.Empty, drawable.GetCollisionShape());
+        var warning = Assert.Single(Environment.Logger.Messages);
+        Assert.Equal(LogLevel.Warning, warning.Level);
+        Assert.Contains("polygon", warning.Message, StringComparison.OrdinalIgnoreCase);
+
+        drawable.Points = new List<PolygonPoint>
+        {
+            new(new Vec2(0, 0)), new(new Vec2(3, 2)),
+            new(new Vec2(0, 3)), new(new Vec2(2, 0))
+        };
+        Environment.Logger.Messages.Clear();
+        Assert.Same(CollisionShape.Empty, drawable.GetCollisionShape());
+        Assert.Equal(LogLevel.Warning, Assert.Single(Environment.Logger.Messages).Level);
+
+        Environment.Logger.Messages.Clear();
+        drawable.Scale = new Vec2(0, 1);
+        Assert.Same(CollisionShape.Empty, drawable.GetCollisionShape());
+        Assert.Equal(LogLevel.Warning, Assert.Single(Environment.Logger.Messages).Level);
+
+        Environment.Logger.Messages.Clear();
+        drawable.Points = new List<PolygonPoint>
+        {
+            new(new Vec2(0, 0)), new(new Vec2(2, 0)), new(new Vec2(0, 2))
+        };
+        Assert.Same(CollisionShape.Empty, drawable.GetCollisionShape());
+        Assert.Empty(Environment.Logger.Messages);
     }
 }

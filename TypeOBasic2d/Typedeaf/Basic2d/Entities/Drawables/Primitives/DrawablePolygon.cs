@@ -3,6 +3,7 @@ using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Collision;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities.Drawables;
 
@@ -13,6 +14,9 @@ namespace TypeOBasic2d.Typedeaf.Basic2d.Entities.Drawables.Primitives
     /// </summary>
     public class DrawablePolygon : Drawable2d
     {
+        [TypeOInject]
+        private Collision2d Collision { get; set; }
+
         /// <summary>
         /// Gets or sets the polygon points, each with a position relative to the top-left of the drawable's bounds and a color. The editor keeps positions non-negative by moving the position, unless the origin is not top-left.
         /// The alpha of a point color is how much of it is blended into <see cref="Color"/>, so transparent uses the polygon color unchanged.
@@ -149,6 +153,19 @@ namespace TypeOBasic2d.Typedeaf.Basic2d.Entities.Drawables.Primitives
         /// </summary>
         [TypeOProperty("Gets or sets if the polygon should be filled or only drawn with a line around the border", null, Group = "Rendering")]
         public bool Filled { get; set; } = true;
+
+        /// <inheritdoc/>
+        public override CollisionShape GetCollisionShape()
+        {
+            var points = GetPositions(Points);
+            if (HasSingularCollisionTransform())
+            {
+                Collision.Polygon(points);
+                return CollisionShape.Empty;
+            }
+            var min = GetBoundsMin(points);
+            return Collision.Polygon(points.Select(point => LocalToWorld(point - min)));
+        }
 
         /// <summary>
         /// Gets the size of the polygon, which is the bounding extent of its points (including negative ones).

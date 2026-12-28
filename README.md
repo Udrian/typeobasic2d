@@ -2,18 +2,24 @@
 
 ## 2D collision geometry
 
-`Collision2d` in `TypeOEngine.Typedeaf.TypeOBasic2d.Collision` tests shapes in
-world coordinates. Create points, finite lines, circles, triangles, axis-aligned
-boxes or simple (including concave) polygons with `CollisionShape`. Shapes are
+`Basic2dModule` registers the `Collision2d` service in
+`TypeOEngine.Typedeaf.TypeOBasic2d.Collision`. Inject it into a `TypeOObject` to
+create points, finite lines, circles, triangles, axis-aligned boxes or simple
+(including concave) polygons and test them in world coordinates. Shapes are
 closed: touching counts as an intersection.
 
 ```csharp
 using TypeOEngine.Typedeaf.Core.Common;
+using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Collision;
 
-var circle = CollisionShape.Circle(new Vec2(10, 10), 5);
-var line = CollisionShape.Line(new Vec2(0, 10), new Vec2(20, 10));
-var result = Collision2d.FindIntersection(circle, line);
+[TypeOInject]
+private Collision2d Collision { get; set; }
+
+// Use after the owning TypeOObject has been initialized:
+var circle = Collision.Circle(new Vec2(10, 10), 5);
+var line = Collision.Line(new Vec2(0, 10), new Vec2(20, 10));
+var result = Collision.FindIntersection(circle, line);
 // result.Intersects is true; result.Points contains the boundary crossings.
 ```
 
@@ -25,9 +31,22 @@ deduplicated using a `1e-8` world-unit tolerance. Lines with equal endpoints and
 circles with zero radius act as points. Segment queries also count separations
 within this tolerance: returned points may represent near contact, and parallel
 overlaps may be projected onto one segment rather than exactly shared.
-Polygon vertices must be finite,
-distinct, non-self-intersecting and enclose a nonzero area. Drawable, entity,
-mouse and texture adapters are not yet part of this geometry API.
+Shape factories return `CollisionShape.Empty` and log a warning through the
+owning context for invalid inputs. Null intersection arguments also log a warning
+and return a non-intersecting result. Polygon vertices must be finite, distinct,
+non-self-intersecting and enclose a nonzero area.
+`Drawable2d.GetCollisionShape()` is virtual and returns a snapshot
+in world coordinates. Its default implementation returns `CollisionShape.Empty`,
+which never intersects. Rectangle, triangle, polygon and circle drawables
+override it with their transformed solid geometry, regardless of `Filled`,
+visibility or parent clipping. A circle drawable uses the renderer's inscribed
+64-sided polygon rather than an analytic circle; non-uniform parent transforms
+therefore produce a transformed polygon approximating an ellipse. These
+drawables require a context with `Basic2dModule` loaded for service injection
+during initialization. Zero-area geometry returns an empty shape; malformed
+polygon geometry returns an empty shape and logs a warning. Call the method
+again after transforms or points change. Entity, mouse and texture integration
+are not yet implemented.
 
 ## Texture sprite sheets
 

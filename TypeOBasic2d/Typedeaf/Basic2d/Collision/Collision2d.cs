@@ -1,28 +1,88 @@
 using TypeOEngine.Typedeaf.Core.Common;
+using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Services;
 using static TypeOEngine.Typedeaf.TypeOBasic2d.Collision.CollisionShape;
 
 namespace TypeOEngine.Typedeaf.TypeOBasic2d.Collision;
 
-/// <summary>Tests overlap and boundary intersections of 2D collision shapes.</summary>
-public static class Collision2d
+/// <summary>Creates 2D collision shapes and tests their overlap and boundary intersections.</summary>
+/// <remarks>Inject this service after loading Basic2dModule. Invalid shape inputs produce an empty shape and log a warning.</remarks>
+public class Collision2d : Service
 {
     private const double Epsilon = 1e-8;
 
+    /// <summary>Creates a point shape, or an empty shape if its coordinates are invalid.</summary>
+    public CollisionShape Point(Vec2 position)
+    {
+        if (!ValidatePoint(position, nameof(position))) return CollisionShape.Empty;
+        return new PointShape(position);
+    }
+
+    /// <summary>Creates a finite line segment. Equal endpoints represent a point.</summary>
+    public CollisionShape Line(Vec2 start, Vec2 end)
+    {
+        if (!ValidatePoint(start, nameof(start)) || !ValidatePoint(end, nameof(end)))
+            return CollisionShape.Empty;
+        return new LineShape(start, end);
+    }
+
+    /// <summary>Creates a filled circle. A zero radius represents a point.</summary>
+    public CollisionShape Circle(Vec2 center, double radius)
+    {
+        if (!ValidatePoint(center, nameof(center)) || !ValidateRadius(radius))
+            return CollisionShape.Empty;
+        return new CircleShape(center, radius);
+    }
+
+    /// <summary>Creates a filled triangle from three non-collinear vertices.</summary>
+    public CollisionShape Triangle(Vec2 a, Vec2 b, Vec2 c) => Polygon(new[] { a, b, c });
+
+    /// <summary>Creates an axis-aligned box from its opposite corners.</summary>
+    public CollisionShape Box(Vec2 cornerA, Vec2 cornerB)
+    {
+        if (!ValidatePoint(cornerA, nameof(cornerA)) || !ValidatePoint(cornerB, nameof(cornerB)))
+            return CollisionShape.Empty;
+        var min = new Vec2(Math.Min(cornerA.X, cornerB.X), Math.Min(cornerA.Y, cornerB.Y));
+        var max = new Vec2(Math.Max(cornerA.X, cornerB.X), Math.Max(cornerA.Y, cornerB.Y));
+        return Polygon(new[] { min, new Vec2(max.X, min.Y), max, new Vec2(min.X, max.Y) });
+    }
+
+    /// <summary>Creates a filled simple polygon, including concave polygons.</summary>
+    /// <remarks>Vertices are copied. Invalid shapes return an empty shape and log a warning.</remarks>
+    public CollisionShape Polygon(IEnumerable<Vec2> vertices)
+    {
+        var points = vertices?.ToArray();
+        if (!ValidatePolygon(points)) return CollisionShape.Empty;
+        return new PolygonShape(points);
+    }
+
     /// <summary>Tests whether two closed shapes overlap or touch.</summary>
-    public static bool Intersects(CollisionShape first, CollisionShape second) => FindIntersection(first, second).Intersects;
+    public bool Intersects(CollisionShape first, CollisionShape second) => FindIntersection(first, second).Intersects;
 
     /// <summary>Finds overlap and boundary intersections in world coordinates.</summary>
-    public static CollisionResult FindIntersection(CollisionShape first, CollisionShape second)
+    /// <remarks>Null arguments log a warning and return a non-intersecting result.</remarks>
+    public CollisionResult FindIntersection(CollisionShape first, CollisionShape second)
     {
-        ArgumentNullException.ThrowIfNull(first);
-        ArgumentNullException.ThrowIfNull(second);
+        if (first == null || second == null)
+        {
+            ValidationFailure("Collision shapes must not be null.");
+            return new ResultBuilder().Build();
+        }
         var result = new ResultBuilder();
         Test(first, second, result);
         return result.Build();
     }
 
+    /// <inheritdoc/>
+    protected override void Initialize() { }
+
+    /// <inheritdoc/>
+    protected override void Cleanup() { }
+
     private static void Test(CollisionShape first, CollisionShape second, ResultBuilder result)
     {
+        if (first is EmptyShape || second is EmptyShape)
+            return;
         if (first is PointShape point)
             PointAgainst(point.Position, second, result);
         else if (second is PointShape otherPoint)
@@ -281,26 +341,36 @@ public static class Collision2d
     private static double Cross(Vec2 a, Vec2 b) => a.X * b.Y - a.Y * b.X;
     private static bool Near(Vec2 a, Vec2 b) => (a - b).Length() <= Epsilon;
 
-    internal static void ValidatePoint(Vec2 point, string name)
+    private bool ValidatePoint(Vec2 point, string name)
     {
         if (!double.IsFinite(point.X) || !double.IsFinite(point.Y))
-            throw new ArgumentException("Coordinates must be finite.", name);
+            return ValidationFailure($"{name} coordinates must be finite.");
+        return true;
     }
 
-    internal static void ValidatePolygon(Vec2[] vertices)
+    private bool ValidateRadius(double radius)
     {
-        if (vertices.Length < 3) throw new ArgumentException("A polygon requires at least three vertices.", nameof(vertices));
-        foreach (var vertex in vertices) ValidatePoint(vertex, nameof(vertices));
+        if (!double.IsFinite(radius) || radius < 0)
+            return ValidationFailure("A circle radius must be finite and nonnegative.");
+        return true;
+    }
+
+    private bool ValidatePolygon(Vec2[] vertices)
+    {
+        if (vertices == null || vertices.Length < 3)
+            return ValidationFailure("A polygon requires at least three vertices.");
+        for (var i = 0; i < vertices.Length; i++)
+            if (!ValidatePoint(vertices[i], $"Polygon vertex {i}")) return false;
         for (var i = 0; i < vertices.Length; i++)
             for (var j = i + 1; j < vertices.Length; j++)
                 if (Near(vertices[i], vertices[j]))
-                    throw new ArgumentException("Polygon vertices must be distinct.", nameof(vertices));
+                    return ValidationFailure("Polygon vertices must be distinct.");
 
         var area = 0.0;
         for (var i = 1; i < vertices.Length - 1; i++)
             area += Cross(vertices[i] - vertices[0], vertices[i + 1] - vertices[0]);
         if (Math.Abs(area) <= Epsilon * Epsilon)
-            throw new ArgumentException("A polygon must have nonzero area.", nameof(vertices));
+            return ValidationFailure("A polygon must have nonzero area.");
         for (var i = 0; i < vertices.Length; i++)
         {
             var nextI = (i + 1) % vertices.Length;
@@ -309,7 +379,7 @@ public static class Collision2d
             var outgoing = vertices[nextNextI] - vertices[nextI];
             if (Math.Abs(Cross(incoming, outgoing)) <= Epsilon * incoming.Length() &&
                 Dot(incoming, outgoing) < 0)
-                throw new ArgumentException("Adjacent polygon edges must not overlap.", nameof(vertices));
+                return ValidationFailure("Adjacent polygon edges must not overlap.");
             for (var j = i + 1; j < vertices.Length; j++)
             {
                 var nextJ = (j + 1) % vertices.Length;
@@ -317,9 +387,16 @@ public static class Collision2d
                 var intersection = new ResultBuilder();
                 SegmentSegment(vertices[i], vertices[nextI], vertices[j], vertices[nextJ], intersection);
                 if (intersection.Intersects)
-                    throw new ArgumentException("A polygon must not intersect itself.", nameof(vertices));
+                    return ValidationFailure("A polygon must not intersect itself.");
             }
         }
+        return true;
+    }
+
+    private bool ValidationFailure(string message)
+    {
+        Context.Logger.Log(LogLevel.Warning, message);
+        return false;
     }
 
     private sealed class ResultBuilder

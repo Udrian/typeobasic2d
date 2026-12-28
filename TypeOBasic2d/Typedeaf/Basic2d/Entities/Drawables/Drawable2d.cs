@@ -2,6 +2,7 @@
 using TypeOEngine.Typedeaf.Core.Attributes;
 using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Entities.Drawables;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Collision;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities;
 
 namespace TypeOEngine.Typedeaf.TypeOBasic2d
@@ -45,6 +46,33 @@ namespace TypeOEngine.Typedeaf.TypeOBasic2d
             /// </summary>
             [TypeOProperty("Gets or sets the rotation angle of the object in degrees.", 0.0, Group = "Transform")]
             public double Rotation { get; set; }
+
+            /// <summary>
+            /// Gets a snapshot of the drawable's collision shape in world coordinates.
+            /// </summary>
+            /// <returns>An empty shape unless the drawable overrides this method.</returns>
+            public virtual CollisionShape GetCollisionShape() => CollisionShape.Empty;
+
+            /// <summary>Checks whether the drawable's world transform collapses collision geometry.</summary>
+            private protected bool HasSingularCollisionTransform()
+            {
+                if (Scale.X == 0 || Scale.Y == 0)
+                    return true;
+                return HasSingularParentCollisionTransform();
+            }
+
+            private protected bool HasSingularParentCollisionTransform()
+            {
+                if (Parent is not Entity2d parent)
+                    return false;
+                for (var ancestor = parent; ancestor != null; ancestor = ancestor.Parent as Entity2d)
+                {
+                    if (ancestor.Scale.X == 0 || ancestor.Scale.Y == 0)
+                        return true;
+                }
+                var matrix = parent.ChildrenModelMatrix;
+                return (double)matrix.M11 * matrix.M22 == (double)matrix.M12 * matrix.M21;
+            }
 
             /// <summary>
             /// Gets the rectangular bounding box of the drawable, accounting for position, origin, scale, and rotation.

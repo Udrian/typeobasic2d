@@ -1,5 +1,6 @@
 ﻿using TypeOEngine.Typedeaf.Basic2d.Engine.Services;
 using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Collision;
 
 namespace TypeOEngine.Typedeaf.Basic2d
 {
@@ -18,6 +19,7 @@ namespace TypeOEngine.Typedeaf.Basic2d
         protected override void LoadExtensions(TypeO typeO)
         {
             typeO.AddService<BasicCamera2dService>();
+            typeO.AddService<Collision2d>();
         }
     }
 }

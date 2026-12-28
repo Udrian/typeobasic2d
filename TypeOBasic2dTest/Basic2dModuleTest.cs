@@ -2,6 +2,7 @@ using System.Linq;
 using TypeOBasic2dTest.TypeTest;
 using TypeOEngine.Typedeaf.Basic2d;
 using TypeOEngine.Typedeaf.Basic2d.Engine.Services;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Collision;
 using Xunit;
 
 namespace TypeOBasic2dTest
@@ -21,6 +22,7 @@ namespace TypeOBasic2dTest
             Assert.NotEmpty(typeO.Context.Services);
 
             Assert.NotNull(typeO.Context.Services[typeof(BasicCamera2dService)]);
+            Assert.NotNull(typeO.Context.GetService<Collision2d>());
         }
     }
 }

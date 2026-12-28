@@ -12,7 +12,13 @@ namespace TypeOEngine.Typedeaf.Basic2d.Engine.Graphics
     /// </summary>
     public static partial class Canvas2d
     {
-        private const int CircleSegments = 64;
+        internal const int CircleSegments = 64;
+
+        internal static Vec2 CirclePoint(double radius, int index)
+        {
+            var angle = index * (2 * Math.PI / CircleSegments);
+            return new Vec2(Math.Cos(angle) * radius, Math.Sin(angle) * radius);
+        }
 
         private static readonly Primitive<Vertex> CircleOutlinePrimitive =
             new Primitive<Vertex>(CircleSegments, PrimitiveDrawType.Line);
@@ -43,15 +49,12 @@ namespace TypeOEngine.Typedeaf.Basic2d.Engine.Graphics
             if (radius == 0)
                 return;
 
-            var angleStep = 2 * Math.PI / CircleSegments;
             for (var i = 0; i < CircleSegments; i++)
             {
-                var angle = i * angleStep;
-                var point = new Vec2(Math.Cos(angle) * radius, Math.Sin(angle) * radius);
+                var point = CirclePoint(radius, i);
                 CircleOutlinePrimitive.Vertices[i] = new Vertex(point);
 
-                var nextAngle = (i + 1) * angleStep;
-                var nextPoint = new Vec2(Math.Cos(nextAngle) * radius, Math.Sin(nextAngle) * radius);
+                var nextPoint = CirclePoint(radius, i + 1);
                 var fillIndex = i * 3;
                 CircleFillPrimitive.Vertices[fillIndex] = new Vertex(Vec2.Zero);
                 CircleFillPrimitive.Vertices[fillIndex + 1] = new Vertex(point);

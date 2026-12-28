@@ -5,8 +5,10 @@ using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
 using TypeOEngine.Typedeaf.Basic2d.Engine;
+using TypeOEngine.Typedeaf.Basic2d;
 using TypeOEngine.Typedeaf.Basic2d.Engine.Graphics;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Collision;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities.Drawables;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities.Interfaces;
 using TypeDBasic2d.Typedeaf.Core.Entities.Drawables;
@@ -76,7 +78,7 @@ namespace TypeOBasic2dTest
 
         private static BoxScene StartScene()
         {
-            var typeO = Assert.IsType<TypeO>(TypeO.Create<BoxGame>("entity2d-test"));
+            var typeO = Assert.IsType<TypeO>(TypeO.Create<BoxGame>("entity2d-test").LoadModule<Basic2dModule>());
             typeO.Start();
             return ((BoxGame)typeO.Context.Game).Scene;
         }
@@ -353,6 +355,75 @@ namespace TypeOBasic2dTest
             Assert.Equal(210, bounds.Pos.Y, 5);
             Assert.Equal(60, bounds.Size.X, 5);
             Assert.Equal(20, bounds.Size.Y, 5);
+        }
+
+        [Fact]
+        public void DrawableCollision_InheritsNestedTransforms()
+        {
+            var parent = StartScene().Entities.Create<Box>();
+            var collision = parent.OwningContext.GetService<Collision2d>();
+            parent.Position = new Vec2(100, 200);
+            parent.Scale = new Vec2(2, 3);
+            parent.Rotation = 90;
+            var child = parent.CreateChild();
+            child.Position = new Vec2(5, 6);
+            child.Scale = new Vec2(-1, 1);
+            var drawable = child.Drawables.Create<DrawableTriangle>();
+            drawable.Size = new Vec2(10, 20);
+            var rectangle = child.Drawables.Create<DrawableRectangle>();
+            rectangle.Size = new Vec2(10, 20);
+            var polygon = child.Drawables.Create<DrawablePolygon>();
+            polygon.Points = new List<PolygonPoint>
+            {
+                new(new Vec2(0, 0)), new(new Vec2(10, 0)),
+                new(new Vec2(10, 20)), new(new Vec2(0, 20))
+            };
+
+            var shape = drawable.GetCollisionShape();
+            var rectangleShape = rectangle.GetCollisionShape();
+            var polygonShape = polygon.GetCollisionShape();
+
+            Assert.True(collision.Intersects(shape, collision.Point(new Vec2(42, 200))));
+            Assert.False(collision.Intersects(shape, collision.Point(new Vec2(78, 192))));
+            foreach (var otherShape in new[] { rectangleShape, polygonShape })
+            {
+                Assert.True(collision.Intersects(otherShape, collision.Point(new Vec2(42, 200))));
+                Assert.True(collision.Intersects(otherShape, collision.Point(new Vec2(78, 192))));
+                Assert.False(collision.Intersects(otherShape, collision.Point(new Vec2(85, 200))));
+            }
+            parent.Scale = new Vec2(0, 3);
+            Assert.Same(CollisionShape.Empty, drawable.GetCollisionShape());
+            Assert.Same(CollisionShape.Empty, rectangle.GetCollisionShape());
+            Assert.Same(CollisionShape.Empty, polygon.GetCollisionShape());
+            Assert.True(collision.Intersects(shape, collision.Point(new Vec2(42, 200))));
+        }
+
+        [Fact]
+        public void CircleCollision_MatchesParentTransformedRendererGeometry()
+        {
+            var parent = StartScene().Entities.Create<Box>();
+            var collision = parent.OwningContext.GetService<Collision2d>();
+            parent.Position = new Vec2(100, 200);
+            parent.Scale = new Vec2(2, 1);
+            parent.Rotation = 90;
+            var child = parent.CreateChild();
+            child.Position = new Vec2(10, 0);
+            child.Scale = new Vec2(-1, 1);
+            var circle = child.Drawables.Create<DrawableCircle>();
+            circle.Size = new Vec2(10, 10);
+
+            var shape = circle.GetCollisionShape();
+            Assert.True(collision.Intersects(shape, collision.Point(new Vec2(95, 219))));
+            Assert.False(collision.Intersects(shape, collision.Point(new Vec2(95, 221))));
+            Assert.False(collision.Intersects(shape, collision.Point(new Vec2(101, 210))));
+            var crossing = collision.FindIntersection(shape, collision.Line(new Vec2(88, 210), new Vec2(102, 210)));
+            Assert.Equal(2, crossing.Points.Count);
+            Assert.Contains(crossing.Points, point => point.Distance(new Vec2(90, 210)) < 1e-4);
+            Assert.Contains(crossing.Points, point => point.Distance(new Vec2(100, 210)) < 1e-4);
+
+            parent.Scale = new Vec2(0, 1);
+            Assert.Same(CollisionShape.Empty, circle.GetCollisionShape());
+            Assert.True(collision.Intersects(shape, collision.Point(new Vec2(95, 219))));
         }
 
         [Fact]
