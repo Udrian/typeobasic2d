@@ -2,12 +2,15 @@ using System.Collections.Concurrent;
 using TypeOEngine.Typedeaf.Core;
 using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Attributes;
+using TypeOEngine.Typedeaf.Core.Entities;
 using TypeOEngine.Typedeaf.Core.Engine;
+using TypeOEngine.Typedeaf.Core.Engine.Contents;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
 using TypeOEngine.Typedeaf.Core.Engine.Interfaces;
 using TypeOBasic2d.Typedeaf.Basic2d.Entities.Drawables.Primitives;
 using TypeOEngine.Typedeaf.Basic2d;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Collision;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Entities;
 using TypeOEngine.Typedeaf.TypeOBasic2d.Entities.Drawables;
 
 namespace TypeOBasic2dTest;
@@ -52,6 +55,12 @@ public class CollisionTestEnvironment : IDisposable
         return drawable;
     }
 
+    public T InitializeEntity<T>(T entity) where T : Entity2d
+    {
+        Runtime.Context.InitializeObject(entity);
+        return entity;
+    }
+
     public void Dispose()
     {
         Runtime.Context.Exit();
@@ -86,6 +95,25 @@ public class Collision2dTests : IClassFixture<CollisionTestEnvironment>
         [TypeOInject]
         private Collision2d Collision { get; set; }
         public override CollisionShape GetCollisionShape() => Collision.Circle(Vec2.Zero, 1);
+    }
+
+    private sealed class AlphaTexture : Texture
+    {
+        private readonly byte[,] Alpha;
+
+        public AlphaTexture(byte[,] alpha)
+        {
+            Alpha = alpha;
+            Size = new Vec2i(alpha.GetLength(1), alpha.GetLength(0));
+        }
+
+        protected override void Create(Vec2i size, byte[] data) { }
+        protected override void Load(string path) { }
+        protected override void Cleanup() { }
+        public override void Save(string path) { }
+        public override Color PixelAt(int x, int y) => new((int)Alpha[y, x], 255, 255, 255);
+        public override void FlipVertical() { }
+        public override void FlipHorizontal() { }
     }
 
     [Fact]
@@ -138,6 +166,105 @@ public class Collision2dTests : IClassFixture<CollisionTestEnvironment>
 
         Assert.False(Collision.Intersects(defaultDrawable.GetCollisionShape(), point));
         Assert.True(Collision.Intersects(customDrawable.GetCollisionShape(), point));
+    }
+
+    [Fact]
+    public void TextureCollision_UsesAlphaPixelsAndReturnsOnlyVisibleBoundaryCrossings()
+    {
+        var drawable = Environment.Initialize(new DrawableTexture
+        {
+            Texture = new AlphaTexture(new byte[,] { { 255, 0, 255 } })
+        });
+        var shape = drawable.GetCollisionShape();
+
+        Assert.True(Collision.Intersects(shape, Collision.Point(new Vec2(0.5, 0.5))));
+        Assert.False(Collision.Intersects(shape, Collision.Point(new Vec2(1.5, 0.5))));
+        Assert.True(Collision.Intersects(shape, Collision.Point(new Vec2(2.5, 0.5))));
+
+        var crossings = Collision.FindIntersection(shape, Collision.Line(new Vec2(-1, 0.5), new Vec2(4, 0.5)));
+        Assert.True(crossings.Intersects);
+        Assert.Equal(4, crossings.Points.Count);
+        Assert.Contains(crossings.Points, point => point == new Vec2(0, 0.5));
+        Assert.Contains(crossings.Points, point => point == new Vec2(1, 0.5));
+        Assert.Contains(crossings.Points, point => point == new Vec2(2, 0.5));
+        Assert.Contains(crossings.Points, point => point == new Vec2(3, 0.5));
+    }
+
+    [Fact]
+    public void TextureCollision_UsesCurrentTileFlipClipAndTransform()
+    {
+        var drawable = Environment.Initialize(new DrawableTexture
+        {
+            Texture = new AlphaTexture(new byte[,] { { 0, 0, 0, 255 }, { 0, 0, 0, 0 } }),
+            TileWidth = 2,
+            TileHeight = 2,
+            CurrentFrame = 1
+        });
+        var shape = drawable.GetCollisionShape();
+        Assert.True(Collision.Intersects(shape, Collision.Point(new Vec2(1.5, 0.5))));
+        Assert.False(Collision.Intersects(shape, Collision.Point(new Vec2(0.5, 0.5))));
+
+        drawable.Flipped = Flipped.Horizontal;
+        shape = drawable.GetCollisionShape();
+        Assert.True(Collision.Intersects(shape, Collision.Point(new Vec2(0.5, 0.5))));
+        Assert.False(Collision.Intersects(shape, Collision.Point(new Vec2(1.5, 0.5))));
+
+        drawable.Flipped = Flipped.None;
+        drawable.Size = new Vec2(1.5, 2);
+        shape = drawable.GetCollisionShape();
+        Assert.True(Collision.Intersects(shape, Collision.Point(new Vec2(1.25, 0.5))));
+        Assert.False(Collision.Intersects(shape, Collision.Point(new Vec2(1.75, 0.5))));
+
+        drawable.SizeMode = SizeMode.Stretch;
+        drawable.Size = new Vec2(6, 4);
+        shape = drawable.GetCollisionShape();
+        Assert.True(Collision.Intersects(shape, Collision.Point(new Vec2(4.5, 1))));
+        Assert.False(Collision.Intersects(shape, Collision.Point(new Vec2(1.5, 1))));
+
+        drawable.SizeMode = SizeMode.Clip;
+        drawable.Size = Vec2.Zero;
+        drawable.Position = new Vec2(10, 20);
+        drawable.Scale = new Vec2(2, 1);
+        drawable.Rotation = 90;
+        var transformedPixel = drawable.LocalToWorld(new Vec2(1.5, 0.5));
+        Assert.True(Collision.Intersects(drawable.GetCollisionShape(), Collision.Point(transformedPixel)));
+
+        drawable.TileWidth = 8;
+        drawable.TileHeight = 8;
+        Assert.Same(CollisionShape.Empty, drawable.GetCollisionShape());
+    }
+
+    [Fact]
+    public void TextureCollision_IntersectsCirclesPolygonsAndOtherMasksWithoutPixelSeams()
+    {
+        var drawable = Environment.Initialize(new DrawableTexture
+        {
+            Texture = new AlphaTexture(new byte[,] { { 255, 255 }, { 0, 0 } })
+        });
+        var shape = drawable.GetCollisionShape();
+
+        Assert.True(Collision.Intersects(shape, Collision.Circle(new Vec2(0.5, 0.5), 0.2)));
+        Assert.False(Collision.Intersects(shape, Collision.Circle(new Vec2(1.5, 1.5), 0.2)));
+        Assert.True(Collision.Intersects(shape, Collision.Polygon(new[]
+        {
+            new Vec2(0.2, 0.2), new Vec2(0.8, 0.2), new Vec2(0.5, 0.8)
+        })));
+        Assert.False(Collision.Intersects(shape, Collision.Polygon(new[]
+        {
+            new Vec2(0.2, 1.2), new Vec2(0.8, 1.2), new Vec2(0.5, 1.8)
+        })));
+
+        var overlapping = Environment.Initialize(new DrawableTexture
+        {
+            Texture = new AlphaTexture(new byte[,] { { 255 } }),
+            Position = new Vec2(0.5, 0.5)
+        });
+        Assert.True(Collision.Intersects(shape, overlapping.GetCollisionShape()));
+
+        var seamCrossing = Collision.FindIntersection(shape, Collision.Line(new Vec2(1, -1), new Vec2(1, 2)));
+        Assert.True(seamCrossing.Intersects);
+        Assert.Equal(2, seamCrossing.Points.Count);
+        Assert.DoesNotContain(seamCrossing.Points, point => point == new Vec2(1, 0.5));
     }
 
     [Fact]
@@ -239,6 +366,58 @@ public class Collision2dTests : IClassFixture<CollisionTestEnvironment>
         Assert.Equal(2, result.Points.Count);
         Assert.Contains(new Vec2(4, 1), result.Points);
         Assert.Contains(new Vec2(2.5, 4), result.Points);
+    }
+
+    [Fact]
+    public void DrawableQueries_UseCurrentShapesAndReportBoundaryIntersections()
+    {
+        var rectangle = Environment.Initialize(new DrawableRectangle { Size = new Vec2(4, 4) });
+        var triangle = Environment.Initialize(new DrawableTriangle { Position = new Vec2(2, 1), Size = new Vec2(4, 4) });
+        var empty = Environment.Initialize(new DrawableWithoutCollision());
+
+        foreach (var result in new[]
+        {
+            Collision.FindIntersection(rectangle, triangle),
+            Collision.FindIntersection(triangle, rectangle)
+        })
+        {
+            Assert.True(result.Intersects);
+            Assert.Equal(2, result.Points.Count);
+            Assert.Contains(new Vec2(4, 1), result.Points);
+            Assert.Contains(new Vec2(2.5, 4), result.Points);
+        }
+        Assert.True(Collision.Intersects(rectangle, triangle));
+        Assert.True(Collision.Intersects(triangle, rectangle));
+        Assert.False(Collision.Intersects(rectangle, empty));
+        Assert.False(Collision.Intersects(empty, rectangle));
+
+        triangle.Position = new Vec2(20, 20);
+        Assert.False(Collision.Intersects(rectangle, triangle));
+        Assert.False(Collision.FindIntersection(triangle, rectangle).Intersects);
+    }
+
+    [Fact]
+    public void DrawablePointQueries_UseWorldCoordinatesAndReportBoundaryPoints()
+    {
+        var rectangle = Environment.Initialize(new DrawableRectangle
+        {
+            Position = new Vec2(10, 20), Size = new Vec2(4, 2),
+            Origin = new Vec2(0.5, 0.5), Rotation = 90
+        });
+        var inside = new Vec2(10, 20);
+        var boundary = rectangle.WorldCorners.TopRight;
+        var outside = new Vec2(12, 20);
+
+        Assert.True(Collision.Intersects(rectangle, inside));
+        Assert.True(Collision.Intersects(inside, rectangle));
+        Assert.Empty(Collision.FindIntersection(rectangle, inside).Points);
+        Assert.Equal(boundary, Assert.Single(Collision.FindIntersection(rectangle, boundary).Points));
+        Assert.Equal(boundary, Assert.Single(Collision.FindIntersection(boundary, rectangle).Points));
+        Assert.False(Collision.Intersects(rectangle, outside));
+        Assert.False(Collision.Intersects(outside, rectangle));
+
+        rectangle.Position = new Vec2(100, 100);
+        Assert.False(Collision.Intersects(rectangle, inside));
     }
 
     [Fact]
@@ -660,6 +839,212 @@ public class CollisionWarningTests : IClassFixture<CollisionTestEnvironment>
             Assert.Equal(LogLevel.Warning, warning.Level);
             Assert.Contains("null", warning.Message, StringComparison.OrdinalIgnoreCase);
         }
+    }
+
+    [Fact]
+    public void InvalidDrawableQueries_LogWarningsAndReturnNoIntersection()
+    {
+        var drawable = Environment.Initialize(new DrawableRectangle { Size = new Vec2(4, 4) });
+        var invalidPoint = new Vec2(double.NaN, 0);
+        var queries = new Func<CollisionResult>[]
+        {
+            () => Collision.FindIntersection((Drawable2d)null, drawable),
+            () => Collision.FindIntersection(drawable, (Drawable2d)null),
+            () => Collision.FindIntersection((Drawable2d)null, Vec2.Zero),
+            () => Collision.FindIntersection(Vec2.Zero, (Drawable2d)null),
+            () => Collision.FindIntersection(drawable, invalidPoint),
+            () => Collision.FindIntersection(invalidPoint, drawable)
+        };
+
+        foreach (var query in queries)
+        {
+            Environment.Logger.Messages.Clear();
+            var result = query();
+            Assert.False(result.Intersects);
+            Assert.Empty(result.Points);
+            Assert.Empty(result.Segments);
+            Assert.False(result.CoincidentBoundaries);
+            Assert.Equal(LogLevel.Warning, Assert.Single(Environment.Logger.Messages).Level);
+        }
+    }
+
+    [Fact]
+    public void EntityQueries_ReturnEveryDirectDrawablePairAndItsIntersection()
+    {
+        var first = Environment.InitializeEntity(new Entity2d());
+        var firstRectangle = first.Drawables.Create<DrawableRectangle>();
+        firstRectangle.Size = new Vec2(10, 10);
+        var firstTriangle = first.Drawables.Create<DrawableTriangle>();
+        firstTriangle.Position = new Vec2(20, 0);
+        firstTriangle.Size = new Vec2(10, 10);
+        var firstEmpty = first.Drawables.Create<DrawableRectangle>();
+        var second = Environment.InitializeEntity(new Entity2d());
+        var contained = second.Drawables.Create<DrawableRectangle>();
+        contained.Position = new Vec2(2, 2);
+        contained.Size = new Vec2(2, 2);
+        var crossing = second.Drawables.Create<DrawableRectangle>();
+        crossing.Position = new Vec2(25, 0);
+        crossing.Size = new Vec2(10, 10);
+        var outside = second.Drawables.Create<DrawableRectangle>();
+        outside.Position = new Vec2(100, 100);
+        outside.Size = new Vec2(2, 2);
+
+        var intersections = Collision.FindIntersections(first, second);
+
+        Assert.Equal(2, intersections.Count);
+        Assert.Contains(intersections, hit =>
+            ReferenceEquals(hit.FirstDrawable, firstRectangle) &&
+            ReferenceEquals(hit.SecondDrawable, contained) &&
+            hit.Result.Intersects && hit.Result.Points.Count == 0);
+        var boundaryHit = Assert.Single(intersections, hit =>
+            ReferenceEquals(hit.FirstDrawable, firstTriangle) &&
+            ReferenceEquals(hit.SecondDrawable, crossing));
+        Assert.True(boundaryHit.Result.Intersects);
+        Assert.NotEmpty(boundaryHit.Result.Points);
+        Assert.DoesNotContain(intersections, hit => ReferenceEquals(hit.FirstDrawable, firstEmpty));
+        Assert.True(Collision.Intersects(first, second));
+    }
+
+    [Fact]
+    public void EntitySelfQuery_ChecksDistinctDrawablePairsOnlyOnce()
+    {
+        var entity = Environment.InitializeEntity(new Entity2d());
+        var first = entity.Drawables.Create<DrawableRectangle>();
+        first.Size = new Vec2(10, 10);
+        var second = entity.Drawables.Create<DrawableRectangle>();
+        second.Position = new Vec2(5, 0);
+        second.Size = new Vec2(10, 10);
+        var third = entity.Drawables.Create<DrawableRectangle>();
+        third.Position = new Vec2(100, 100);
+        third.Size = new Vec2(10, 10);
+
+        var intersections = Collision.FindIntersections(entity, entity);
+
+        var hit = Assert.Single(intersections);
+        Assert.Same(first, hit.FirstDrawable);
+        Assert.Same(second, hit.SecondDrawable);
+        Assert.True(hit.Result.Intersects);
+        Assert.True(Collision.Intersects(entity, entity));
+    }
+
+    [Fact]
+    public void EntityQueries_UseCurrentNestedTransformSnapshots()
+    {
+        var first = Environment.InitializeEntity(new Entity2d
+        {
+            Position = new Vec2(10, 20),
+            Scale = new Vec2(2, 1),
+            Rotation = 90
+        });
+        var firstDrawable = first.Drawables.Create<DrawableRectangle>();
+        firstDrawable.Size = new Vec2(4, 2);
+        firstDrawable.Origin = new Vec2(0.5, 0.5);
+        var second = Environment.InitializeEntity(new Entity2d());
+        var secondDrawable = second.Drawables.Create<DrawableRectangle>();
+        secondDrawable.Position = new Vec2(9, 20);
+        secondDrawable.Size = new Vec2(2, 2);
+
+        var hit = Assert.Single(Collision.FindIntersections(first, second));
+        Assert.Same(firstDrawable, hit.FirstDrawable);
+        Assert.Same(secondDrawable, hit.SecondDrawable);
+        Assert.True(hit.Result.Intersects);
+
+        second.Position = new Vec2(100, 100);
+        Assert.Empty(Collision.FindIntersections(first, second));
+    }
+
+    [Fact]
+    public void EntityPointQueries_ReturnEachDirectDrawableHitAndItsResult()
+    {
+        var entity = Environment.InitializeEntity(new Entity2d
+        {
+            Position = new Vec2(10, 20),
+            Scale = new Vec2(2, 1),
+            Rotation = 90
+        });
+        var first = entity.Drawables.Create<DrawableRectangle>();
+        first.Size = new Vec2(10, 10);
+        var second = entity.Drawables.Create<DrawableRectangle>();
+        second.Size = new Vec2(10, 10);
+        var outside = entity.Drawables.Create<DrawableRectangle>();
+        outside.Position = new Vec2(100, 100);
+        outside.Size = new Vec2(2, 2);
+
+        var point = first.WorldCorners.TopRight;
+        var hits = Collision.FindIntersections(entity, point);
+
+        Assert.Equal(2, hits.Count);
+        var firstHit = Assert.Single(hits, hit => ReferenceEquals(hit.Drawable, first));
+        Assert.True(firstHit.Result.Intersects);
+        Assert.True(Assert.Single(firstHit.Result.Points).Distance(point) < 1e-8);
+        var secondHit = Assert.Single(hits, hit => ReferenceEquals(hit.Drawable, second));
+        Assert.True(secondHit.Result.Intersects);
+        Assert.True(Assert.Single(secondHit.Result.Points).Distance(point) < 1e-8);
+        Assert.DoesNotContain(hits, hit => ReferenceEquals(hit.Drawable, outside));
+        Assert.True(Collision.Intersects(entity, point));
+        Assert.True(Collision.Intersects(point, entity));
+    }
+
+    [Fact]
+    public void EntityQueries_EmptyAndUninitializedEntitiesAreSafe()
+    {
+        var empty = Environment.InitializeEntity(new Entity2d());
+        var other = Environment.InitializeEntity(new Entity2d());
+        other.Drawables.Create<DrawableRectangle>().Size = new Vec2(2, 2);
+        var uninitialized = new Entity2d();
+
+        Assert.Empty(Collision.FindIntersections(empty, other));
+        Assert.False(Collision.Intersects(empty, other));
+        Environment.Logger.Messages.Clear();
+        Assert.Empty(Collision.FindIntersections(uninitialized, other));
+        Assert.False(Collision.Intersects(uninitialized, other));
+        Assert.Equal(2, Environment.Logger.Messages.Count);
+        Assert.All(Environment.Logger.Messages, message =>
+        {
+            Assert.Equal(LogLevel.Warning, message.Level);
+            Assert.Contains("initialized", message.Message, StringComparison.OrdinalIgnoreCase);
+        });
+    }
+
+    [Fact]
+    public void NullEntityQueries_LogWarningAndReturnNoIntersections()
+    {
+        var entity = Environment.InitializeEntity(new Entity2d());
+        Environment.Logger.Messages.Clear();
+
+        Assert.Empty(Collision.FindIntersections(null, entity));
+        Assert.False(Collision.Intersects(entity, null));
+
+        Assert.Equal(2, Environment.Logger.Messages.Count);
+        Assert.All(Environment.Logger.Messages, message =>
+        {
+            Assert.Equal(LogLevel.Warning, message.Level);
+            Assert.Contains("entities", message.Message, StringComparison.OrdinalIgnoreCase);
+        });
+    }
+
+    [Fact]
+    public void EntityPointQueries_InvalidInputsLogWarningsAndReturnNoHits()
+    {
+        var entity = Environment.InitializeEntity(new Entity2d());
+        var uninitialized = new Entity2d();
+        var invalidPoint = new Vec2(double.NaN, 0);
+
+        var queries = new Func<IReadOnlyList<CollisionEntityPointIntersection>>[]
+        {
+            () => Collision.FindIntersections((Entity2d)null, Vec2.Zero),
+            () => Collision.FindIntersections(uninitialized, Vec2.Zero),
+            () => Collision.FindIntersections(entity, invalidPoint),
+            () => Collision.FindIntersections(invalidPoint, entity)
+        };
+        foreach (var query in queries)
+        {
+            Environment.Logger.Messages.Clear();
+            Assert.Empty(query());
+            Assert.Equal(LogLevel.Warning, Assert.Single(Environment.Logger.Messages).Level);
+        }
+
+        Assert.False(Collision.Intersects(entity, invalidPoint));
     }
 
     [Fact]

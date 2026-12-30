@@ -1,6 +1,8 @@
 using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Engine;
 using TypeOEngine.Typedeaf.Core.Engine.Services;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Entities;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Entities.Drawables;
 using static TypeOEngine.Typedeaf.TypeOBasic2d.Collision.CollisionShape;
 
 namespace TypeOEngine.Typedeaf.TypeOBasic2d.Collision;
@@ -56,6 +58,97 @@ public class Collision2d : Service
         return new PolygonShape(points);
     }
 
+    internal CollisionShape PixelMask(
+        int width,
+        int height,
+        double visibleWidth,
+        double visibleHeight,
+        byte[] opaquePixels,
+        Vec2 origin,
+        Vec2 xAxis,
+        Vec2 yAxis)
+    {
+        if (width <= 0 || height <= 0 || opaquePixels == null || opaquePixels.Length != (long)width * height ||
+            !double.IsFinite(visibleWidth) || !double.IsFinite(visibleHeight) ||
+            visibleWidth <= 0 || visibleWidth > width || visibleHeight <= 0 || visibleHeight > height)
+        {
+            ValidationFailure("Texture collision mask dimensions are invalid.");
+            return CollisionShape.Empty;
+        }
+        if (!ValidatePoint(origin, "texture mask origin") ||
+            !ValidatePoint(xAxis, "texture mask X axis") ||
+            !ValidatePoint(yAxis, "texture mask Y axis"))
+            return CollisionShape.Empty;
+
+        if (!double.IsFinite(Cross(xAxis, yAxis)) || Cross(xAxis, yAxis) == 0)
+            return CollisionShape.Empty;
+        if (!opaquePixels.Any(pixel => pixel != 0))
+            return CollisionShape.Empty;
+
+        var boundary = new List<CollisionSegment>();
+        var rowCount = (int)Math.Ceiling(visibleHeight);
+        var columnCount = (int)Math.Ceiling(visibleWidth);
+        for (var y = 0; y <= rowCount; y++)
+        {
+            var x = 0;
+            while (x < columnCount)
+            {
+                var above = y > 0 && y - 1 < visibleHeight && IsOpaque(x, y - 1);
+                var below = y < height && y < visibleHeight && IsOpaque(x, y);
+                if (above == below)
+                {
+                    x++;
+                    continue;
+                }
+                var start = x;
+                do
+                {
+                    x++;
+                    if (x >= columnCount) break;
+                    above = y > 0 && y - 1 < visibleHeight && IsOpaque(x, y - 1);
+                    below = y < height && y < visibleHeight && IsOpaque(x, y);
+                } while (above != below);
+                var boundaryY = y == rowCount ? visibleHeight : y;
+                AddBoundary(new Vec2(start, boundaryY), new Vec2(Math.Min(x, visibleWidth), boundaryY));
+            }
+        }
+        for (var x = 0; x <= columnCount; x++)
+        {
+            var y = 0;
+            while (y < rowCount)
+            {
+                var left = x > 0 && x - 1 < visibleWidth && IsOpaque(x - 1, y);
+                var right = x < width && x < visibleWidth && IsOpaque(x, y);
+                if (left == right)
+                {
+                    y++;
+                    continue;
+                }
+                var start = y;
+                do
+                {
+                    y++;
+                    if (y >= rowCount) break;
+                    left = x > 0 && x - 1 < visibleWidth && IsOpaque(x - 1, y);
+                    right = x < width && x < visibleWidth && IsOpaque(x, y);
+                } while (left != right);
+                var boundaryX = x == columnCount ? visibleWidth : x;
+                AddBoundary(new Vec2(boundaryX, start), new Vec2(boundaryX, Math.Min(y, visibleHeight)));
+            }
+        }
+
+        return new PixelMaskShape(width, height, visibleWidth, visibleHeight, opaquePixels, origin, xAxis, yAxis, boundary.ToArray());
+
+        bool IsOpaque(int x, int y) => x >= 0 && x < width && y >= 0 && y < height && opaquePixels[y * width + x] != 0;
+
+        void AddBoundary(Vec2 start, Vec2 end)
+        {
+            boundary.Add(new CollisionSegment(
+                origin + xAxis * start.X + yAxis * start.Y,
+                origin + xAxis * end.X + yAxis * end.Y));
+        }
+    }
+
     /// <summary>Tests whether two closed shapes overlap or touch.</summary>
     public bool Intersects(CollisionShape first, CollisionShape second) => FindIntersection(first, second).Intersects;
 
@@ -73,6 +166,122 @@ public class Collision2d : Service
         return result.Build();
     }
 
+    /// <summary>Tests whether two drawables overlap or touch using their current world-space shapes.</summary>
+    public bool Intersects(Drawable2d first, Drawable2d second) => FindIntersection(first, second).Intersects;
+
+    /// <summary>Finds intersections between two drawables using their current world-space shapes.</summary>
+    /// <remarks>Null arguments log a warning and return a non-intersecting result.</remarks>
+    public CollisionResult FindIntersection(Drawable2d first, Drawable2d second)
+    {
+        if (first == null || second == null)
+        {
+            ValidationFailure("Collision drawables must not be null.");
+            return new ResultBuilder().Build();
+        }
+        return FindIntersection(first.GetCollisionShape(), second.GetCollisionShape());
+    }
+
+    /// <summary>Tests whether a world-space point overlaps or touches a drawable.</summary>
+    public bool Intersects(Drawable2d drawable, Vec2 point) => FindIntersection(drawable, point).Intersects;
+
+    /// <summary>Tests whether a world-space point overlaps or touches a drawable.</summary>
+    public bool Intersects(Vec2 point, Drawable2d drawable) => FindIntersection(drawable, point).Intersects;
+
+    /// <summary>Finds the intersection between a drawable and a world-space point.</summary>
+    /// <remarks>A null drawable or invalid point logs a warning and returns a non-intersecting result.</remarks>
+    public CollisionResult FindIntersection(Drawable2d drawable, Vec2 point)
+    {
+        if (drawable == null)
+        {
+            ValidationFailure("Collision drawables must not be null.");
+            return new ResultBuilder().Build();
+        }
+        return FindIntersection(drawable.GetCollisionShape(), Point(point));
+    }
+
+    /// <summary>Finds the intersection between a world-space point and a drawable.</summary>
+    /// <remarks>A null drawable or invalid point logs a warning and returns a non-intersecting result.</remarks>
+    public CollisionResult FindIntersection(Vec2 point, Drawable2d drawable) => FindIntersection(drawable, point);
+
+    /// <summary>Tests whether two entities have intersecting direct 2D drawables.</summary>
+    public bool Intersects(Entity2d first, Entity2d second) => FindIntersections(first, second).Count > 0;
+
+    /// <summary>Finds every intersecting pair of direct 2D drawables owned by the two entities.</summary>
+    /// <remarks>
+    /// Each hit retains its drawable pair and individual collision result. If both arguments refer to the same entity,
+    /// each distinct drawable pair is checked once and no drawable is checked against itself.
+    /// </remarks>
+    public IReadOnlyList<CollisionEntityIntersection> FindIntersections(Entity2d first, Entity2d second)
+    {
+        if (first == null || second == null)
+        {
+            ValidationFailure("Collision entities must not be null.");
+            return Array.Empty<CollisionEntityIntersection>();
+        }
+        if (first.Drawables == null || second.Drawables == null)
+        {
+            ValidationFailure("Collision entities must be initialized before querying their drawables.");
+            return Array.Empty<CollisionEntityIntersection>();
+        }
+
+        var firstDrawables = first.Drawables.Get<Drawable2d>().ToArray();
+        var secondDrawables = ReferenceEquals(first, second)
+            ? firstDrawables
+            : second.Drawables.Get<Drawable2d>().ToArray();
+        var intersections = new List<CollisionEntityIntersection>();
+        for (var i = 0; i < firstDrawables.Length; i++)
+        {
+            var startIndex = ReferenceEquals(first, second) ? i + 1 : 0;
+            for (var j = startIndex; j < secondDrawables.Length; j++)
+            {
+                var result = FindIntersection(firstDrawables[i], secondDrawables[j]);
+                if (result.Intersects)
+                    intersections.Add(new CollisionEntityIntersection(firstDrawables[i], secondDrawables[j], result));
+            }
+        }
+        return intersections.AsReadOnly();
+    }
+
+    /// <summary>Tests whether a world-space point overlaps or touches any direct 2D drawable owned by the entity.</summary>
+    public bool Intersects(Entity2d entity, Vec2 point) => FindIntersections(entity, point).Count > 0;
+
+    /// <summary>Tests whether a world-space point overlaps or touches any direct 2D drawable owned by the entity.</summary>
+    public bool Intersects(Vec2 point, Entity2d entity) => Intersects(entity, point);
+
+    /// <summary>Finds every direct 2D drawable on the entity intersected by a world-space point.</summary>
+    /// <remarks>Null or uninitialized entities and invalid points log a warning and return no hits.</remarks>
+    public IReadOnlyList<CollisionEntityPointIntersection> FindIntersections(Entity2d entity, Vec2 point)
+    {
+        if (entity == null)
+        {
+            ValidationFailure("Collision entity must not be null.");
+            return Array.Empty<CollisionEntityPointIntersection>();
+        }
+        if (entity.Drawables == null)
+        {
+            ValidationFailure("Collision entity must be initialized before querying its drawables.");
+            return Array.Empty<CollisionEntityPointIntersection>();
+        }
+
+        var pointShape = Point(point);
+        if (ReferenceEquals(pointShape, CollisionShape.Empty))
+            return Array.Empty<CollisionEntityPointIntersection>();
+
+        var intersections = new List<CollisionEntityPointIntersection>();
+        foreach (var drawable in entity.Drawables.Get<Drawable2d>())
+        {
+            var result = FindIntersection(drawable.GetCollisionShape(), pointShape);
+            if (result.Intersects)
+                intersections.Add(new CollisionEntityPointIntersection(drawable, result));
+        }
+        return intersections.AsReadOnly();
+    }
+
+    /// <summary>Finds every direct 2D drawable on an entity intersected by a world-space point.</summary>
+    /// <remarks>Null or uninitialized entities and invalid points log a warning and return no hits.</remarks>
+    public IReadOnlyList<CollisionEntityPointIntersection> FindIntersections(Vec2 point, Entity2d entity) =>
+        FindIntersections(entity, point);
+
     /// <inheritdoc/>
     protected override void Initialize() { }
 
@@ -83,6 +292,16 @@ public class Collision2d : Service
     {
         if (first is EmptyShape || second is EmptyShape)
             return;
+        if (first is PixelMaskShape firstMask)
+        {
+            PixelMaskAgainst(firstMask, second, result);
+            return;
+        }
+        if (second is PixelMaskShape secondMask)
+        {
+            PixelMaskAgainst(secondMask, first, result);
+            return;
+        }
         if (first is PointShape point)
             PointAgainst(point.Position, second, result);
         else if (second is PointShape otherPoint)
@@ -101,6 +320,98 @@ public class Collision2d : Service
             PolygonPolygon(polygon, otherPolygon, result);
         else
             throw new NotSupportedException("Unsupported collision shape.");
+    }
+
+    private static void PixelMaskAgainst(PixelMaskShape mask, CollisionShape shape, ResultBuilder result)
+    {
+        if (shape is PointShape point)
+        {
+            if (Contains(mask, point.Position) || mask.Boundary.Any(edge => OnSegment(point.Position, edge.Start, edge.End)))
+                result.AddPoint(point.Position);
+            return;
+        }
+
+        if (shape is LineShape line)
+        {
+            foreach (var edge in mask.Boundary)
+                SegmentSegment(line.Start, line.End, edge.Start, edge.End, result);
+            if (Contains(mask, line.Start) || Contains(mask, line.End))
+                result.Intersects = true;
+            return;
+        }
+
+        if (shape is CircleShape circle)
+        {
+            foreach (var edge in mask.Boundary)
+                SegmentCircle(edge.Start, edge.End, circle, result);
+            if (Contains(mask, circle.Center) || HasInteriorSample(mask, point => (point - circle.Center).Length() <= circle.Radius + Epsilon))
+                result.Intersects = true;
+            return;
+        }
+
+        if (shape is PolygonShape polygon)
+        {
+            foreach (var edge in mask.Boundary)
+                foreach (var polygonEdge in Edges(polygon.Vertices))
+                    SegmentSegment(edge.Start, edge.End, polygonEdge.Start, polygonEdge.End, result);
+            if (polygon.Vertices.Any(point => Contains(mask, point)) ||
+                HasInteriorSample(mask, point => Contains(polygon.Vertices, point)))
+                result.Intersects = true;
+            return;
+        }
+
+        if (shape is PixelMaskShape otherMask)
+        {
+            foreach (var edge in mask.Boundary)
+                foreach (var otherEdge in otherMask.Boundary)
+                    SegmentSegment(edge.Start, edge.End, otherEdge.Start, otherEdge.End, result);
+            if (HasInteriorSample(mask, point => Contains(otherMask, point)) ||
+                HasInteriorSample(otherMask, point => Contains(mask, point)))
+                result.Intersects = true;
+            return;
+        }
+
+        throw new NotSupportedException("Unsupported collision shape.");
+    }
+
+    private static bool Contains(PixelMaskShape mask, Vec2 point)
+    {
+        var delta = point - mask.Origin;
+        var determinant = Cross(mask.XAxis, mask.YAxis);
+        var x = Cross(delta, mask.YAxis) / determinant;
+        var y = Cross(mask.XAxis, delta) / determinant;
+        var epsilonX = Epsilon * mask.YAxis.Length() / Math.Abs(determinant);
+        var epsilonY = Epsilon * mask.XAxis.Length() / Math.Abs(determinant);
+        if (x < -epsilonX || y < -epsilonY || x > mask.VisibleWidth + epsilonX || y > mask.VisibleHeight + epsilonY)
+            return false;
+
+        var xFloor = (int)Math.Floor(x);
+        var yFloor = (int)Math.Floor(y);
+        var xCandidates = Math.Abs(x - Math.Round(x)) <= epsilonX ? new[] { xFloor - 1, xFloor } : new[] { xFloor };
+        var yCandidates = Math.Abs(y - Math.Round(y)) <= epsilonY ? new[] { yFloor - 1, yFloor } : new[] { yFloor };
+        foreach (var pixelY in yCandidates)
+            foreach (var pixelX in xCandidates)
+                if (pixelX >= 0 && pixelX < mask.Width && pixelY >= 0 && pixelY < mask.Height &&
+                    pixelX < mask.VisibleWidth && pixelY < mask.VisibleHeight &&
+                    mask.OpaquePixels[pixelY * mask.Width + pixelX] != 0)
+                    return true;
+        return false;
+    }
+
+    private static bool HasInteriorSample(PixelMaskShape mask, Func<Vec2, bool> predicate)
+    {
+        for (var y = 0; y < mask.Height && y < mask.VisibleHeight; y++)
+        {
+            var sampleY = y + Math.Min(0.5, (mask.VisibleHeight - y) / 2);
+            for (var x = 0; x < mask.Width && x < mask.VisibleWidth; x++)
+            {
+                if (mask.OpaquePixels[y * mask.Width + x] == 0) continue;
+                var sampleX = x + Math.Min(0.5, (mask.VisibleWidth - x) / 2);
+                var point = mask.Origin + mask.XAxis * sampleX + mask.YAxis * sampleY;
+                if (predicate(point)) return true;
+            }
+        }
+        return false;
     }
 
     private static void PointAgainst(Vec2 point, CollisionShape shape, ResultBuilder result)

@@ -33,4 +33,27 @@ public abstract class CollisionShape
     {
         internal Vec2[] Vertices { get; } = vertices;
     }
+
+    internal sealed class PixelMaskShape(
+        int width,
+        int height,
+        double visibleWidth,
+        double visibleHeight,
+        byte[] opaquePixels,
+        Vec2 origin,
+        Vec2 xAxis,
+        Vec2 yAxis,
+        CollisionSegment[] boundary)
+        : CollisionShape
+    {
+        internal int Width { get; } = width;
+        internal int Height { get; } = height;
+        internal double VisibleWidth { get; } = visibleWidth;
+        internal double VisibleHeight { get; } = visibleHeight;
+        internal byte[] OpaquePixels { get; } = opaquePixels;
+        internal Vec2 Origin { get; } = origin;
+        internal Vec2 XAxis { get; } = xAxis;
+        internal Vec2 YAxis { get; } = yAxis;
+        internal CollisionSegment[] Boundary { get; } = boundary;
+    }
 }

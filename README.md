@@ -23,6 +23,22 @@ var result = Collision.FindIntersection(circle, line);
 // result.Intersects is true; result.Points contains the boundary crossings.
 ```
 
+For initialized `Drawable2d` objects, use `Collision.Intersects(first, second)`
+or `Collision.FindIntersection(first, second)` directly. Pass a world-space
+`Vec2` instead of the second drawable to test a point. Each query obtains fresh
+shape snapshots; callers are responsible for converting screen positions to
+world coordinates.
+
+For initialized `Entity2d` objects, `Collision.Intersects(first, second)` checks
+their direct `Drawable2d` children. `Collision.FindIntersections(first, second)`
+returns each intersecting drawable pair and that pair's `CollisionResult`.
+Nested entities are not traversed. A self-query checks each distinct drawable
+pair once and excludes self-pairs.
+Pass an entity and a world-space `Vec2` to `Collision.Intersects` or
+`Collision.FindIntersections` to query its direct drawables against a point;
+each hit identifies the drawable and its `CollisionResult`. Convert mouse screen
+coordinates to world coordinates in the caller before passing the point.
+
 `Intersects` also reports containment, which can have no boundary crossings.
 `Segments` contains shared straight boundary portions, and
 `CoincidentBoundaries` indicates nonzero circles with exactly matching centers and radii;
@@ -39,14 +55,24 @@ non-self-intersecting and enclose a nonzero area.
 in world coordinates. Its default implementation returns `CollisionShape.Empty`,
 which never intersects. Rectangle, triangle, polygon and circle drawables
 override it with their transformed solid geometry, regardless of `Filled`,
-visibility or parent clipping. A circle drawable uses the renderer's inscribed
+visibility or parent clipping. A texture drawable uses the alpha channel of its
+current texture pixels, preserving transparent holes and disconnected opaque
+regions. Pixels with nonzero alpha count as solid; tint/color alpha is not applied
+to the collision mask. The current sprite-sheet tile and horizontal/vertical
+flipping are honored. `Clip` mode clips the mask to the visible size,
+`Stretch` maps its pixels to the stretched size, and `None`/`Auto` use the
+texture's natural size. Texture pixel edges are transformed with the drawable and
+its parents. A circle drawable uses the renderer's inscribed
 64-sided polygon rather than an analytic circle; non-uniform parent transforms
 therefore produce a transformed polygon approximating an ellipse. These
 drawables require a context with `Basic2dModule` loaded for service injection
 during initialization. Zero-area geometry returns an empty shape; malformed
 polygon geometry returns an empty shape and logs a warning. Call the method
-again after transforms or points change. Entity, mouse and texture integration
-are not yet implemented.
+again after transforms or points change. Entity queries inspect only direct
+drawables. Mouse queries accept world coordinates; convert screen coordinates in
+the caller. Texture collision queries read the current texture pixels when each
+shape snapshot is created. Intersection points are the crossings of opaque-region
+boundaries; fully contained shapes can intersect without boundary crossings.
 
 ## Texture sprite sheets
 

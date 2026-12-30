@@ -383,6 +383,9 @@ namespace TypeOBasic2dTest
             var rectangleShape = rectangle.GetCollisionShape();
             var polygonShape = polygon.GetCollisionShape();
 
+            Assert.True(collision.Intersects(drawable, rectangle));
+            Assert.True(collision.Intersects(drawable, new Vec2(42, 200)));
+            Assert.False(collision.Intersects(new Vec2(78, 192), drawable));
             Assert.True(collision.Intersects(shape, collision.Point(new Vec2(42, 200))));
             Assert.False(collision.Intersects(shape, collision.Point(new Vec2(78, 192))));
             foreach (var otherShape in new[] { rectangleShape, polygonShape })
@@ -392,6 +395,8 @@ namespace TypeOBasic2dTest
                 Assert.False(collision.Intersects(otherShape, collision.Point(new Vec2(85, 200))));
             }
             parent.Scale = new Vec2(0, 3);
+            Assert.False(collision.Intersects(drawable, rectangle));
+            Assert.False(collision.Intersects(drawable, new Vec2(42, 200)));
             Assert.Same(CollisionShape.Empty, drawable.GetCollisionShape());
             Assert.Same(CollisionShape.Empty, rectangle.GetCollisionShape());
             Assert.Same(CollisionShape.Empty, polygon.GetCollisionShape());

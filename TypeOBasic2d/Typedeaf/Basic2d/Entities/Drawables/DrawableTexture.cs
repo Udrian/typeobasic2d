@@ -4,6 +4,7 @@ using TypeOEngine.Typedeaf.Core.Common;
 using TypeOEngine.Typedeaf.Core.Engine.Contents;
 using TypeOEngine.Typedeaf.Core.Engine.Graphics.Interfaces;
 using TypeOEngine.Typedeaf.Core.Entities;
+using TypeOEngine.Typedeaf.TypeOBasic2d.Collision;
 
 namespace TypeOEngine.Typedeaf.TypeOBasic2d
 {
@@ -21,6 +22,9 @@ namespace TypeOEngine.Typedeaf.TypeOBasic2d
             private int _tileWidth;
             private int _tileHeight;
             private int _currentFrame;
+
+            [TypeOInject(Optional = true)]
+            private Collision2d Collision { get; set; }
 
             /// <summary>
             /// Gets or sets the texture associated with the object.
@@ -107,6 +111,56 @@ namespace TypeOEngine.Typedeaf.TypeOBasic2d
                 Color = Color.White;
                 Flipped = Flipped.None;
                 SizeMode = SizeMode.Clip;
+            }
+
+            /// <inheritdoc/>
+            public override CollisionShape GetCollisionShape()
+            {
+                if (Texture == null || Collision == null || HasSingularCollisionTransform())
+                    return CollisionShape.Empty;
+                if (TileWidth > 0 && TileHeight > 0 &&
+                    (Texture.Size.X / TileWidth == 0 || Texture.Size.Y / TileHeight == 0))
+                    return CollisionShape.Empty;
+
+                var region = GetTextureRegion();
+                var textureSize = region?.Size ?? Texture.Size;
+                var width = (int)textureSize.X;
+                var height = (int)textureSize.Y;
+                if (width <= 0 || height <= 0)
+                    return CollisionShape.Empty;
+
+                var displaySize = Size;
+                var isStretch = SizeMode == SizeMode.Stretch && displaySize != Vec2.Zero;
+                var isClip = SizeMode == SizeMode.Clip && displaySize != Vec2.Zero;
+                if (isClip && (displaySize.X <= 0 || displaySize.Y <= 0))
+                    return CollisionShape.Empty;
+                var renderedSize = isStretch || isClip ? displaySize : textureSize;
+                var pixelScale = isStretch
+                    ? new Vec2(displaySize.X / width, displaySize.Y / height)
+                    : Vec2.One;
+                var visibleWidth = isClip ? Math.Min(Math.Abs(displaySize.X), width) : width;
+                var visibleHeight = isClip ? Math.Min(Math.Abs(displaySize.Y), height) : height;
+                if (visibleWidth <= 0 || visibleHeight <= 0)
+                    return CollisionShape.Empty;
+
+                var pixels = new byte[checked(width * height)];
+                var sourceX = (int)(region?.Pos.X ?? 0);
+                var sourceY = (int)(region?.Pos.Y ?? 0);
+                for (var y = 0; y < height; y++)
+                {
+                    for (var x = 0; x < width; x++)
+                    {
+                        var textureX = sourceX + (Flipped is Flipped.Horizontal or Flipped.Both ? width - 1 - x : x);
+                        var textureY = sourceY + (Flipped is Flipped.Vertical or Flipped.Both ? height - 1 - y : y);
+                        pixels[y * width + x] = Texture.PixelAt(textureX, textureY).A == 0 ? (byte)0 : (byte)1;
+                    }
+                }
+
+                var correction = (Size - renderedSize) * Origin;
+                var origin = LocalToWorld(correction);
+                var xAxis = LocalToWorld(correction + new Vec2(pixelScale.X, 0)) - origin;
+                var yAxis = LocalToWorld(correction + new Vec2(0, pixelScale.Y)) - origin;
+                return Collision.PixelMask(width, height, visibleWidth, visibleHeight, pixels, origin, xAxis, yAxis);
             }
 
             /// <summary>
